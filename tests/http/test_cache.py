@@ -1,4 +1,5 @@
 import logging
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,29 @@ def test_key_ignores_secret_parameters_and_their_order() -> None:
 
     assert cache_key("lastfm", with_key, {"api_key"}) == cache_key("lastfm", other_key, {"api_key"})
     assert cache_key("lastfm", with_key, set()) != cache_key("lastfm", other_key, set())
+
+
+def test_key_depends_on_headers_by_lowercase_name() -> None:
+    french = Request("GET", REQUEST.url, headers=(("Accept-Language", "fr"),))
+    lowered = Request("GET", REQUEST.url, headers=(("accept-language", "fr"),))
+    english = Request("GET", REQUEST.url, headers=(("Accept-Language", "en"),))
+
+    assert cache_key("lastfm", french, ()) == cache_key("lastfm", lowered, ())
+    assert cache_key("lastfm", french, ()) != cache_key("lastfm", english, ())
+
+
+def test_an_existing_database_gets_the_expiry_index(tmp_path: Path) -> None:
+    path = tmp_path / "old.sqlite"
+    connection = sqlite3.connect(path)
+    connection.execute("create table responses (key text primary key, expires real not null)")
+    connection.close()
+
+    ResponseCache(path).close()
+
+    connection = sqlite3.connect(path)
+    names = {row[1] for row in connection.execute("pragma index_list(responses)")}
+    connection.close()
+    assert "responses_expires" in names
 
 
 def test_key_depends_on_source_method_and_body() -> None:

@@ -15,6 +15,7 @@ from scraper.http.messages import Request, Response
 logger = logging.getLogger(__name__)
 
 _SELECT = "select url, status, headers, content from responses where key = ? and expires >= ?"
+_INDEX = "create index if not exists responses_expires on responses (expires)"
 _SCHEMA = """
 create table if not exists responses (
     key text primary key,
@@ -31,7 +32,8 @@ def cache_key(source: str, request: Request, secret_params: Collection[str]) -> 
     """Return the cache key of a request, leaving out the values of secret parameters."""
     params = sorted((name, value) for name, value in request.params if name not in secret_params)
     body = hashlib.sha256(request.body).hexdigest() if request.body is not None else None
-    material = json.dumps([source, request.method, request.url, params, body])
+    headers = sorted((name.lower(), value) for name, value in request.headers)
+    material = json.dumps([source, request.method, request.url, params, body, headers])
     return hashlib.sha256(material.encode()).hexdigest()
 
 
@@ -46,6 +48,7 @@ class ResponseCache:
             self._connection = sqlite3.connect(path, check_same_thread=False)
             with self._connection:
                 self._connection.execute(_SCHEMA)
+                self._connection.execute(_INDEX)
                 self._connection.execute("delete from responses where expires < ?", (clock(),))
         except (OSError, sqlite3.Error) as error:
             message = f"cannot open the response cache at {path}: {error}"
