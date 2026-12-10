@@ -21,6 +21,12 @@ FLAT_403_MARKERS = (("<title>403 forbidden</title>", "HTTP 403"),)
             b'<title>Search - Album of The Year</title><script src="https://www.albumoftheyear.org/cdn-cgi/challenge-platform/scripts/precursor/main.js"></script>',
             None,
         ),
+        (
+            200,
+            {},
+            b'<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script>',
+            None,
+        ),
         (307, {}, b"<script>var sucuri_cloudproxy_js='';</script>", "Sucuri challenge"),
         (202, {}, b"<script>window.awsWafCookieDomainList = [];</script>", "AWS WAF challenge"),
         (200, {}, b"<form class=g-recaptcha>", None),
@@ -29,27 +35,6 @@ FLAT_403_MARKERS = (("<title>403 forbidden</title>", "HTTP 403"),)
         (403, {"Server": "cloudflare"}, b"denied", "Cloudflare HTTP 403"),
         (429, {"server": "cloudflare"}, b"slow down", None),
         (404, {"server": "cloudflare"}, b"missing", None),
-        (
-            206,
-            {},
-            b"<html><head><title>1001Tracklists &sdot; The World's Leading DJ Tracklist/Playlist"
-            b" Database</title></head><body>Please wait, you will be forwarded</body></html>",
-            "1001Tracklists captcha",
-        ),
-        (
-            401,
-            {"www-authenticate": "reCaptcha"},
-            b"<title>1001Tracklists &sdot; The World's Leading DJ Tracklist/Playlist"
-            b" Database</title>",
-            "1001Tracklists captcha",
-        ),
-        (
-            503,
-            {},
-            b"<title>1001Tracklists &sdot; The World's Leading DJ Tracklist/Playlist"
-            b" Database</title>",
-            "1001Tracklists captcha",
-        ),
         (200, {}, b"<title>Track search result</title>", None),
         (200, {}, b"<title>Burial - Archangel [HYPERDUB]</title>", None),
     ],

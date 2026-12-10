@@ -1,9 +1,9 @@
+import re
 from collections.abc import Mapping
 
 # Challenges a visitor can complete in a browser; the others refuse the address outright.
 SOLVABLE_CHALLENGES = frozenset(
     {
-        "1001Tracklists captcha",
         "Cloudflare challenge",
         "Cloudflare Turnstile",
         "DataDome captcha",
@@ -28,11 +28,6 @@ _CHALLENGE_MARKERS = (
     ("/_fs-ch-", "Fastly client challenge"),
     ("sucuri_cloudproxy_js", "Sucuri challenge"),
     ("awswafcookiedomainlist", "AWS WAF challenge"),
-    # 1001Tracklists answers with its home page, on 206, 401, and 503 alike, in place of
-    # the page asked for; the title is the one stable early signal of that substitution.
-    # The site's real home page shares the title, but nothing in the library asks for it:
-    # the adapter requests only search, track, and set pages, which never carry it.
-    ("the world's leading dj tracklist/playlist database", "1001Tracklists captcha"),
 )
 
 # Captcha widgets also appear on ordinary pages, so they count only on a refusal.
@@ -45,6 +40,7 @@ _REFUSAL_MARKERS = (
     ("errors.edgesuite.net", "Akamai block"),
     ("errors&#46;edgesuite&#46;net", "Akamai block"),
 )
+_CLOUDFLARE_SCRIPTS = re.compile(r"/cdn-cgi/challenge-platform/scripts/[^\s\"'<>]*")
 _SCAN_BYTES = 32_768
 _REFUSAL_STATUSES = frozenset({403, 429, 503})
 
@@ -68,8 +64,8 @@ def detect_challenge(
     if refused and "x-datadome" in lowered:
         return "DataDome block"
     text = body[:_SCAN_BYTES].decode("utf-8", "replace").lower()
-    # Ordinary pages can load Cloudflare's precursor script without a challenge.
-    text = text.replace("/cdn-cgi/challenge-platform/scripts/precursor/", "")
+    # Ordinary pages load Cloudflare's scripts (precursor, JS detections) without a challenge.
+    text = _CLOUDFLARE_SCRIPTS.sub("", text)
     refusals = _REFUSAL_MARKERS + refusal_markers
     markers = _CHALLENGE_MARKERS + refusals if refused else _CHALLENGE_MARKERS
     for marker, name in markers:
