@@ -89,8 +89,8 @@ class HttpxFetcher:
         try:
             async with self._client.stream(
                 request.method,
-                request.url,
-                params=request.params,
+                # httpx's `params` replaces the query a URL already has, even when empty.
+                request.full_url,
                 headers=request.headers,
                 content=request.body,
             ) as response:

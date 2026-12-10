@@ -57,11 +57,12 @@ class Request:
 
     @property
     def full_url(self) -> str:
-        """URL with the query string."""
+        """URL with the query string; `params` are added to the query the URL has."""
         if not self.params:
             return self.url
-        separator = "&" if "?" in self.url else "?"
-        return f"{self.url}{separator}{urlencode(self.params)}"
+        base, hash_mark, fragment = self.url.partition("#")
+        separator = "&" if "?" in base else "?"
+        return f"{base}{separator}{urlencode(self.params)}{hash_mark}{fragment}"
 
 
 @dataclass(frozen=True, slots=True)

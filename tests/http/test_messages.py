@@ -17,10 +17,41 @@ from scraper.http import (
         ("https://x/a", (), "https://x/a"),
         ("https://x/a", (("q", "a b"),), "https://x/a?q=a+b"),
         ("https://x/a?fmt=json", (("q", "1"),), "https://x/a?fmt=json&q=1"),
+        ("https://x/a#top", (("q", "1"),), "https://x/a?q=1#top"),
     ],
 )
 def test_full_url(url: str, params: tuple[tuple[str, str], ...], expected: str) -> None:
     assert Request("GET", url, params).full_url == expected
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ((), "https://x/a?page=2"),
+        ((("q", "a b"),), "https://x/a?page=2&q=a+b"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_httpx_keeps_the_query_of_the_url(
+    params: tuple[tuple[str, str], ...],
+    expected: str,
+) -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(200)
+
+    fetcher = HttpxFetcher(
+        headers={},
+        timeout=1,
+        max_bytes=3,
+        transport=httpx.MockTransport(handler),
+    )
+    await fetcher.fetch(Request("GET", "https://x/a?page=2", params))
+    await fetcher.aclose()
+
+    assert sent == [expected]
 
 
 @pytest.mark.parametrize(
