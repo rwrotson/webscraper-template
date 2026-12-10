@@ -4,7 +4,7 @@
 # pins the platform and Docker Desktop runs it through Rosetta on Apple Silicon.
 
 # Versions are literal FROM lines so that Dependabot can update them.
-FROM ghcr.io/astral-sh/uv:0.12.24 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
 FROM python:3.14-slim-bookworm AS base
 
 # --- builder: the venv from the lock file, then the project itself -------------------------
