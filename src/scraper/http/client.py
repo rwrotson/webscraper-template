@@ -212,6 +212,8 @@ class _Exchange:
     fetchers: list[str] = field(default_factory=list)
     attempts: int = 0
     route: str | None = None
+    notes: list[str] = field(default_factory=list)
+    incomplete: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,10 +329,15 @@ class HttpClient:
 
     async def aclose(self) -> None:
         """Close every transport the client opened."""
-        await self._plain.aclose()
-        for fetcher in self._escalated.values():
-            await fetcher.aclose()
+        failure: Exception | None = None
+        for fetcher in [self._plain, *self._escalated.values()]:
+            try:
+                await fetcher.aclose()
+            except Exception as error:  # noqa: BLE001 -- close the rest first, then re-raise
+                failure = failure or error
         self._escalated.clear()
+        if failure is not None:
+            raise failure
 
     async def get(
         self,
@@ -476,7 +483,8 @@ class HttpClient:
                         "x-scraper-transports": self._policy_signature,
                     },
                 )
-                await cache.put(key, marker, self.settings.blocked_ttl)
+                if not exchange.incomplete:
+                    await cache.put(key, marker, self.settings.blocked_ttl)
             raise
         response = Response(
             url=redact(response.url, self.spec.secret_params),
@@ -522,7 +530,7 @@ class HttpClient:
             return f"{step}[{self._mode}]"
         return str(step)
 
-    def _next_step(self, level: int, first: int) -> Escalation | None:
+    def _next_step(self, level: int, first: int, exchange: _Exchange) -> Escalation | None:
         """Return the transport at `level`, or None when the ladder ends there.
 
         A browser after the request's first transport is not started when less adapter time
@@ -537,7 +545,8 @@ class HttpClient:
         left = adapter_time_left()
         if left is None or left >= self._settings.timeout:
             return step
-        self._unavailable.append(
+        exchange.incomplete = True
+        exchange.notes.append(
             f"{self._label(step)} skipped: {left:.0f} s left of the adapter timeout",
         )
         trace(logger, TraceEvent.HTTP_STEP_SKIPPED, step=step, left_s=round(left, 1))
@@ -561,14 +570,15 @@ class HttpClient:
         tried: list[str] = []
         challenge_reason: str | None = None
         level = first = self._level
-        while (step := self._next_step(level, first)) is not None:
+        while (step := self._next_step(level, first, exchange)) is not None:
             try:
                 response = await self._attempt(step, request, safe_url, exchange)
             except TransportError as error:
                 error.url = error.url or safe_url
                 if level == len(self._steps) - 1 and challenge_reason is None:
                     raise
-                self._unavailable.append(f"{self._label(step)} failed: {error}")
+                exchange.incomplete = True
+                exchange.notes.append(f"{self._label(step)} failed: {error}")
                 trace(logger, TraceEvent.HTTP_STEP_FAILED, step=step, reason=str(error))
                 level += 1
                 continue
@@ -594,7 +604,8 @@ class HttpClient:
                 trace(logger, TraceEvent.HTTP_HEADED_FALLBACK, url=safe_url, fetcher=label)
                 continue
             level += 1
-        unavailable = f"; {'; '.join(self._unavailable)}" if self._unavailable else ""
+        notes = [*self._unavailable, *exchange.notes]
+        unavailable = f"; {'; '.join(notes)}" if notes else ""
         failure_type = BlockedError if challenge_reason is not None else SourceError
         detail = challenge_reason or reason
         raise failure_type(f"{detail} (tried {', '.join(tried)}{unavailable})", url=safe_url)
@@ -643,7 +654,15 @@ class HttpClient:
     def _should_retry(self, response: Response) -> bool:
         if response.status not in RETRY_STATUSES:
             return False
-        return detect_challenge(response.status, response.headers, response.content) is None
+        return (
+            detect_challenge(
+                response.status,
+                response.headers,
+                response.content,
+                refusal_markers=self.spec.refusal_markers,
+            )
+            is None
+        )
 
     async def _fetch_once(self, step: Escalation, request: Request) -> Response:
         if step is Escalation.IMPERSONATE:

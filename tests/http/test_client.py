@@ -449,6 +449,17 @@ async def test_a_spec_refusal_marker_blocks_a_flat_403_without_a_headed_retry() 
 
 
 @pytest.mark.asyncio
+async def test_a_spec_refusal_page_is_not_retried() -> None:
+    setup = Setup(Server([httpx.Response(503, content=b"Refused here")]))
+
+    async with setup.client(Profile.API, refusal_markers=(("refused here", "Refusal"),)) as client:
+        with pytest.raises(BlockedError, match="Refusal"):
+            await client.get(URL)
+
+    assert len(setup.server.requests) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_headed_fallback_that_meets_a_challenge_is_blocked() -> None:
     setup = Setup(Server([httpx.Response(403, content=CHALLENGE)]), headed_fallback=True)
     setup.fetchers = {Escalation.BROWSER: FakeFetcher("browser", [page(200, CHALLENGE)])}
@@ -522,9 +533,10 @@ async def test_not_found_is_raised_and_cached(tmp_path: Path) -> None:
     setup.cache = ResponseCache(tmp_path / "cache.sqlite")
 
     async with setup.client() as client:
-        for _ in range(2):
-            with pytest.raises(NotFoundError) as raised:
-                await client.get(URL)
+        with pytest.raises(NotFoundError):
+            await client.get(URL)
+        with pytest.raises(NotFoundError) as raised:
+            await client.get(URL)
     setup.cache.close()
 
     assert raised.value.url == URL
@@ -760,9 +772,10 @@ async def test_an_unavailable_step_ends_the_ladder_as_blocked() -> None:
     }
 
     async with setup.client(Profile.BROWSER) as client:
-        for _ in range(2):
-            with pytest.raises(BlockedError) as raised:
-                await client.get(URL)
+        with pytest.raises(BlockedError):
+            await client.get(URL)
+        with pytest.raises(BlockedError) as raised:
+            await client.get(URL)
 
     assert str(raised.value) == (
         f"Cloudflare challenge (tried httpx, impersonate, nodriver; browser unavailable: {MISSING})"
@@ -808,6 +821,65 @@ async def test_an_explicitly_chosen_step_that_cannot_run_is_a_configuration_erro
     async with setup.client(Profile.BROWSER, escalation=Escalation.BROWSER) as client:
         with pytest.raises(BlockedError, match="browser unavailable"):
             await client.get(URL)
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_step_is_not_remembered_by_later_requests() -> None:
+    setup = Setup(Server([httpx.Response(403, content=CHALLENGE)]))
+    setup.http = {"timeout": 15.0}
+    setup.fetchers = {
+        Escalation.IMPERSONATE: FakeFetcher("impersonate", [page(403, CHALLENGE)]),
+        Escalation.BROWSER: FakeFetcher("browser", [page()]),
+    }
+
+    async with setup.client(Profile.BROWSER) as client, adapter_deadline(10):
+        with pytest.raises(BlockedError):
+            await client.get(URL)
+        with pytest.raises(BlockedError) as second:
+            await client.get(URL)
+
+    assert str(second.value).count("skipped") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_block_with_a_step_skipped_for_time_is_not_cached(tmp_path: Path) -> None:
+    setup = Setup(Server([httpx.Response(403, content=CHALLENGE)]))
+    setup.http = {"timeout": 15.0}
+    setup.cache = ResponseCache(tmp_path / "cache.sqlite", clock=setup.time.clock)
+    browser = FakeFetcher("browser", [page()])
+    setup.fetchers = {
+        Escalation.IMPERSONATE: FakeFetcher("impersonate", [page(403, CHALLENGE)]),
+        Escalation.BROWSER: browser,
+    }
+
+    async with setup.client(Profile.BROWSER) as client:
+        async with adapter_deadline(10):
+            with pytest.raises(BlockedError, match="browser skipped"):
+                await client.get(URL)
+        assert (await client.get(URL)).text == "<html>ok</html>"
+    setup.cache.close()
+
+    assert len(browser.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_aclose_closes_the_rest_when_one_fetcher_fails() -> None:
+    class Failing(FakeFetcher):
+        async def aclose(self) -> None:
+            await super().aclose()
+            raise RuntimeError("close failed")
+
+    setup = Setup(Server([httpx.Response(403, content=CHALLENGE)]))
+    first = Failing("impersonate", [page()])
+    setup.fetchers = {Escalation.IMPERSONATE: first}
+    client = setup.client(Profile.BROWSER)
+    await client.get(URL)
+
+    with pytest.raises(RuntimeError, match="close failed"):
+        await client.aclose()
+
+    assert first.closed
+    assert not client._escalated
 
 
 @pytest.mark.asyncio
