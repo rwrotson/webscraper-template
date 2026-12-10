@@ -22,7 +22,6 @@ tests
 docs
 scripts
 logs
-media
 data
 requirements-audit.txt
 *.sqlite

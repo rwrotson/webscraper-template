@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.client import DEMO_TERM, ScrapeClient
-from app.settings import AppSources
+from app.settings import AppSettings, AppSources
 from app.sources.books import BooksAdapter
 from app.sources.quotes import QuotesAdapter
 from app.sources.quotes.models import Author
@@ -21,12 +21,18 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.enable_socket]
 
 
 def live_config() -> ScrapeConfig:
-    """Configuration of a live run: no cache, no escalation, one request per second."""
-    sources = AppSources.model_validate({name: {"rate": 1.0} for name in AppSources.model_fields})
+    """Configuration of a live run: the SCRAPER_* settings, no cache, no escalation, 1 req/s."""
+    settings = AppSettings()
+    sources = AppSources.model_validate(
+        {
+            name: getattr(settings.sources, name).model_copy(update={"rate": 1.0})
+            for name in AppSources.model_fields
+        },
+    )
     return ScrapeConfig.model_validate(
         {
             "sources": sources,
-            "http": {"escalation": [], "retries": 0},
+            "http": settings.http.model_copy(update={"escalation": [], "retries": 0}),
             "cache": {"enabled": False},
             "default_sources": tuple(AppSources.model_fields),
         },

@@ -214,11 +214,6 @@ __marimo__/
 /logs/*
 !/logs/.gitkeep
 
-# Screenshots of browser challenges (anchored so a media subpackage stays tracked)
-/media/*
-!/media/screenshots/
-!/media/screenshots/.gitkeep
-
 # Docker volume with the response cache; the directory is tracked, because Docker would
 # create a missing one as root
 /data/*

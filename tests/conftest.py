@@ -15,11 +15,19 @@ from scraper import ScrapeConfig
 
 
 @pytest.fixture(autouse=True)
-def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Keep the developer's SCRAPER_* variables and .env file out of every test."""
-    for name in list(os.environ):
-        if name.startswith("SCRAPER_"):
-            monkeypatch.delenv(name)
+def isolated_environment(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Keep the developer's SCRAPER_* variables and .env file out of every test.
+
+    The live tests in tests/integration keep the variables: `poe test-live` loads .env.
+    """
+    if "integration" not in request.path.parts:
+        for name in list(os.environ):
+            if name.startswith("SCRAPER_"):
+                monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)
 
 
