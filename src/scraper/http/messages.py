@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -7,6 +8,10 @@ from urllib.parse import urlencode
 
 from scraper.config import HttpSettings
 from scraper.core import SourceError
+
+# Headers of the transferred body, which a rendered page no longer is.
+_BODY_HEADERS = frozenset({"content-encoding", "content-length"})
+_CHARSET = re.compile(r"(;\s*charset\s*=\s*)(\"[^\"]*\"|[^;]*)", re.IGNORECASE)
 
 
 class TransportError(SourceError):
@@ -118,3 +123,11 @@ class Fetcher(Protocol):
 def lower_headers(headers: Mapping[str, str]) -> dict[str, str]:
     """Return headers with lowercase names."""
     return {name.lower(): value for name, value in headers.items()}
+
+
+def rendered_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    """Return lowercase headers that describe a browser's rendered UTF-8 content."""
+    kept = {name: v for name, v in lower_headers(headers).items() if name not in _BODY_HEADERS}
+    if "content-type" in kept:
+        kept["content-type"] = _CHARSET.sub(r"\1utf-8", kept["content-type"])
+    return kept

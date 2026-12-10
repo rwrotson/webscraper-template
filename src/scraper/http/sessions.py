@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -6,6 +7,8 @@ from dataclasses import dataclass, field
 from scraper.config import Escalation, HttpSettings
 from scraper.core import ConfigurationError, pause_adapter_timeout
 from scraper.http.messages import BrowserMode, Fetcher
+
+logger = logging.getLogger(__name__)
 
 type FetcherFactory = Callable[[HttpSettings, str | None], Fetcher]
 
@@ -48,28 +51,38 @@ class _Session:
                 self.users += 1
                 return self.fetcher
             self.changing = True
-            await self.condition.wait_for(lambda: self.users == 0)
         try:
-            await self.close()
-            fetcher = factory(settings.model_copy(update=mode.settings()), proxy)
-        except BaseException:
             async with self.condition:
+                await self.condition.wait_for(lambda: self.users == 0)
+            await self.discard()
+            fetcher = factory(settings.model_copy(update=mode.settings()), proxy)
+            async with self.condition:
+                self.fetcher, self.mode, self.users = fetcher, mode, 1
                 self.changing = False
                 self.condition.notify_all()
-            raise
-        async with self.condition:
-            self.fetcher, self.mode, self.users = fetcher, mode, 1
+        except BaseException:
             self.changing = False
-            self.condition.notify_all()
+            async with self.condition:
+                self.condition.notify_all()
+            raise
         return fetcher
 
     async def release(self) -> None:
         async with self.condition:
             self.users -= 1
-            if self.users == 0 and self.broken:
-                self.broken = False
-                await self.close()
-            self.condition.notify_all()
+            try:
+                if self.users == 0 and self.broken:
+                    self.broken = False
+                    await self.discard()
+            finally:
+                self.condition.notify_all()
+
+    async def discard(self) -> None:
+        """Close a browser being replaced; its failure must not fail the request."""
+        try:
+            await self.close()
+        except Exception:
+            logger.warning("a browser did not close cleanly", exc_info=True)
 
     async def close(self) -> None:
         fetcher, self.fetcher = self.fetcher, None
@@ -113,5 +126,11 @@ class BrowserSessions:
     async def aclose(self) -> None:
         """Close every browser."""
         sessions, self._sessions = list(self._sessions.values()), {}
+        failure: Exception | None = None
         for session in sessions:
-            await session.close()
+            try:
+                await session.close()
+            except Exception as error:  # noqa: BLE001 -- close the rest first, then re-raise
+                failure = failure or error
+        if failure is not None:
+            raise failure

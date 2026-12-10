@@ -153,6 +153,18 @@ def decode_state(value: object) -> tuple[bool, int, str, int] | None:
     return loading, activity, url, status
 
 
+def around_content(before: object, after: object) -> tuple[bool, int, str, int] | None:
+    """Return the state of a page whose content was read between two reads of `PAGE_STATE`.
+
+    Content read while the document was still loading is partial even when the document has
+    loaded by the second read, and it belongs to neither read when the URL changed.
+    """
+    first, second = decode_state(before), decode_state(after)
+    if first is None or second is None or first[2] != second[2]:
+        return None
+    return first[0] or second[0], *second[1:]
+
+
 class _Verdict(StrEnum):
     """What a browser does after reading a page."""
 

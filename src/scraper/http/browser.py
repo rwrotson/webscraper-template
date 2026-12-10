@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import logging
 import tempfile
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -12,18 +12,20 @@ from scraper.core import (
     ConfigurationError,
     SourceError,
     TraceEvent,
+    extra_requirement,
     pause_adapter_timeout,
     trace,
 )
 from scraper.http import identity, solve
 from scraper.http.challenge import SOLVABLE_CHALLENGES, SOLVE_PROMPT, detect_challenge
-from scraper.http.launch import HIDDEN_SWITCH, proxy_args, window_args
+from scraper.http.launch import HIDDEN_SWITCH, proxy_args, stop_process, window_args
 from scraper.http.messages import (
     BrowserMode,
     Request,
     Response,
     ResponseTooLargeError,
     TransportError,
+    rendered_headers,
 )
 
 if TYPE_CHECKING:
@@ -31,7 +33,7 @@ if TYPE_CHECKING:
     from patchright.async_api import Response as PageResponse
 
 MISSING_EXTRA = (
-    "browser fetching needs the 'browser' extra: pip install 'scraper[browser]', "
+    f"browser fetching needs the 'browser' extra: pip install '{extra_requirement('browser')}', "
     "then run 'patchright install chromium'"
 )
 MISSING_BROWSER = "Chromium for Patchright is not installed: run 'patchright install chromium'"
@@ -81,9 +83,6 @@ HIDDEN_WINDOW = {
 # A page of a hidden browser: a background tab of its minimized window.
 HIDDEN_TAB = {"url": "about:blank", "background": True}
 
-# Seconds a browser that the scraper started gets to exit after Browser.close.
-_EXIT_SECONDS = 5.0
-
 logger = logging.getLogger(__name__)
 
 
@@ -119,16 +118,6 @@ def _read_port(port_file: Path) -> int | None:
         return None
 
 
-async def _stop(process: asyncio.subprocess.Process) -> None:
-    """Wait for a browser to exit after Browser.close, and kill it when it does not."""
-    try:
-        await asyncio.wait_for(process.wait(), timeout=_EXIT_SECONDS)
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        await process.wait()
-
-
 def _status(navigations: list[PageResponse]) -> int:
     return navigations[-1].status if navigations else 200
 
@@ -146,13 +135,14 @@ class _PageView:
         from patchright.async_api import Error  # noqa: PLC0415 -- optional extra (R7)
 
         try:
+            before = await self._page.evaluate(solve.PAGE_STATE)
             content = (await self._page.content()).encode()
-            value = await self._page.evaluate(solve.PAGE_STATE)
+            after = await self._page.evaluate(solve.PAGE_STATE)
         except Error as error:
             if any(marker in str(error) for marker in _NAVIGATING):
                 return None
             raise
-        if (decoded := solve.decode_state(value)) is None:
+        if (decoded := solve.around_content(before, after)) is None:
             return None
         loading, activity, url, _ = decoded
         return solve.State(
@@ -248,6 +238,7 @@ class BrowserFetcher:
         # The identity a masked headless browser presents, read once per launch: the one its
         # profile kept, or its own without the headless tokens.
         self._mask: identity.PageIdentity | None = None
+        self._mask_read = False
         self._masking = asyncio.Lock()
         self._stored = False
 
@@ -256,12 +247,19 @@ class BrowserFetcher:
 
     async def _open(self) -> BrowserContext:
         async with self._opening:
-            if self._context is not None:
+            if self._context is not None and self._alive(self._context):
                 return self._context
 
             # Launching is a cost shared by every source of the lookup, not adapter time.
             async with pause_adapter_timeout():
+                if self._context is not None:
+                    logger.warning("the Patchright browser is gone; launching another")
+                    await self.aclose()
                 return await self._launch()
+
+    def _alive(self, context: BrowserContext) -> bool:
+        """Whether the browser still runs; Patchright closes the context of one that is gone."""
+        return not context.is_closed() and (self._browser is None or self._browser.is_connected())
 
     async def _launch(self) -> BrowserContext:
         from patchright.async_api import Error, async_playwright  # noqa: PLC0415 -- optional (R7)
@@ -269,10 +267,14 @@ class BrowserFetcher:
         if self._context is None:
             profile_dir = self._profile_dir
             if profile_dir is None:
-                temporary_profile = tempfile.TemporaryDirectory(prefix="scraper-patchright-")
+                temporary_profile = tempfile.TemporaryDirectory(
+                    prefix="scraper-patchright-",
+                    # The processes of a crashed browser may still write into it.
+                    ignore_cleanup_errors=True,
+                )
                 self._profile = temporary_profile
                 profile_dir = Path(temporary_profile.name)
-            self._mask, self._stored = None, False
+            self._mask, self._mask_read, self._stored = None, False, False
             self._playwright = await async_playwright().start()
             try:
                 if self._mode is BrowserMode.HIDDEN:
@@ -379,9 +381,12 @@ class BrowserFetcher:
         if not self._mask_headless:
             return
         async with self._masking:
-            if self._mask is None:
-                self._mask = await self._read_mask(context)
             mask = self._mask
+            if not self._mask_read:
+                mask = await self._read_mask(context)
+                # A page of a browser that is gone must not set the mask of its replacement.
+                if self._context is context:
+                    self._mask, self._mask_read = mask, True
         if mask is None:
             return
         cdp = await context.new_cdp_session(page)
@@ -437,34 +442,39 @@ class BrowserFetcher:
             raise SourceError(f"the browser transport cannot send {request.method} requests")
         return await self._get(request)
 
-    async def _post(self, request: Request) -> Response:
+    @contextlib.asynccontextmanager
+    async def _page(self) -> AsyncIterator[Page]:
+        """Lend a prepared page; the browser's errors become `TransportError`."""
         from patchright.async_api import Error  # noqa: PLC0415 -- optional extra (R7)
 
         context = await self._open()
-        page = await self._new_page(context)
         try:
-            await self._prepare(context, page)
-            return await self._post_from_page(page, request)
+            page = await self._new_page(context)
+            try:
+                await self._prepare(context, page)
+                yield page
+            finally:
+                with contextlib.suppress(Error):
+                    await page.close()
         except Error as error:
             raise TransportError(f"{type(error).__name__}: {error}") from error
-        finally:
-            await page.close()
+
+    async def _post(self, request: Request) -> Response:
+        async with self._page() as page:
+            return await self._post_from_page(page, request)
 
     async def _get(self, request: Request) -> Response:
         """Load the page, wait for a challenge to clear, and return rendered HTML."""
         from patchright.async_api import Error  # noqa: PLC0415 -- optional extra (R7)
 
-        context = await self._open()
-        page = await self._new_page(context)
         navigations: list[PageResponse] = []
+        async with self._page() as page:
 
-        def record(response: PageResponse) -> None:
-            if response.request.is_navigation_request() and response.frame == page.main_frame:
-                navigations.append(response)
+            def record(response: PageResponse) -> None:
+                if response.request.is_navigation_request() and response.frame == page.main_frame:
+                    navigations.append(response)
 
-        page.on("response", record)
-        try:
-            await self._prepare(context, page)
+            page.on("response", record)
             try:
                 await page.goto(request.full_url, wait_until="commit", timeout=self._timeout_ms)
             except Error as error:
@@ -482,18 +492,13 @@ class BrowserFetcher:
             content = (await self._ready(page, request.required_marker, navigations)).content
             await self._keep_identity(page)
             final = navigations[-1] if navigations else None
-            headers = await final.all_headers() if final is not None else {}
+            headers = rendered_headers(await final.all_headers()) if final is not None else {}
             url = page.url
-        except Error as error:
-            raise TransportError(f"{type(error).__name__}: {error}") from error
-        finally:
-            await page.close()
         if len(content) > self._max_bytes:
             raise ResponseTooLargeError(f"response is larger than {self._max_bytes} bytes")
         if final is None:
             raise TransportError("the browser did not receive a document response")
-        status = final.status
-        return Response(url=url, status=status, content=content, headers=headers)
+        return Response(url=url, status=final.status, content=content, headers=headers)
 
     async def _post_from_page(self, page: Page, request: Request) -> Response:
         """Send a same-origin POST with the profile's browser cookies."""
@@ -522,7 +527,7 @@ class BrowserFetcher:
             url=result["url"],
             status=result["status"],
             content=content,
-            headers=result["headers"],
+            headers=rendered_headers(result["headers"]),
         )
 
     async def _ready(
@@ -565,7 +570,7 @@ class BrowserFetcher:
                 with contextlib.suppress(Error):
                     await self._playwright.stop()
             if self._process is not None:
-                await _stop(self._process)
+                await stop_process(self._process)
             if self._profile is not None:
                 self._profile.cleanup()
                 self._profile = None

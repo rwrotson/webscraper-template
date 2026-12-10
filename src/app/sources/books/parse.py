@@ -64,7 +64,7 @@ def _description(document: Document) -> str | None:
     return None if text is None else text.removesuffix("...more").strip() or None
 
 
-def parse_catalogue(content: bytes, url: str) -> list[Book]:
+def parse_catalogue(content: bytes | str, url: str) -> list[Book]:
     """Read one page of the catalogue listing: every complete book it shows."""
     document = parse_html(content)
     books = []
@@ -87,7 +87,7 @@ def parse_catalogue(content: bytes, url: str) -> list[Book]:
     return books
 
 
-def parse_book(content: bytes, url: str) -> BookDetail | None:
+def parse_book(content: bytes | str, url: str) -> BookDetail | None:
     """Read one book's detail page; None when the page shows no book."""
     document = parse_html(content)
     main = document.css_first("div.product_main")

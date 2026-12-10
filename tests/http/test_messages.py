@@ -9,6 +9,7 @@ from scraper.http import (
     TransportError,
     plain,
 )
+from scraper.http.messages import rendered_headers
 
 
 @pytest.mark.parametrize(
@@ -223,3 +224,50 @@ def test_a_given_transport_is_kept_with_a_bypass_list() -> None:
     transport = httpx.MockTransport(handler)
 
     assert plain._transport("http://proxy.example:8080", ("a",), transport) is transport
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        (httpx.Response(302, headers={"location": "https://x/loop"}), "TooManyRedirects"),
+        (None, "DecodingError"),
+    ],
+)
+async def test_httpx_fetcher_wraps_errors_after_the_connection(
+    answer: httpx.Response | None,
+    error: str,
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if answer is None:
+            raise httpx.DecodingError("bad gzip", request=request)
+        return httpx.Response(answer.status_code, headers=answer.headers)
+
+    fetcher = HttpxFetcher(
+        headers={},
+        timeout=1,
+        max_bytes=3,
+        transport=httpx.MockTransport(respond),
+    )
+
+    with pytest.raises(TransportError, match=error):
+        await fetcher.fetch(Request("GET", "https://x/loop"))
+    await fetcher.aclose()
+
+
+@pytest.mark.parametrize(
+    ("content_type", "expected"),
+    [
+        ("text/html", "text/html"),
+        ("text/html; charset=windows-1251", "text/html; charset=utf-8"),
+        ('text/html;Charset="ISO-8859-1"; x=y', "text/html;Charset=utf-8; x=y"),
+    ],
+)
+def test_rendered_content_is_utf_8(content_type: str, expected: str) -> None:
+    sent = {"Content-Type": content_type, "Content-Encoding": "br", "Content-Length": "9", "X": "1"}
+
+    headers = rendered_headers(sent)
+
+    assert headers == {"content-type": expected, "x": "1"}
+    assert Response(url="u", status=200, content="Кино".encode(), headers=headers).text == "Кино"
+    assert "content-type" not in rendered_headers({"X": "1"})

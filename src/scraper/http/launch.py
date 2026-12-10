@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import ipaddress
 from collections.abc import Collection
 from urllib.parse import urlsplit, urlunsplit
@@ -7,6 +9,9 @@ from scraper.core import ConfigurationError
 
 # Chrome starts without a window, so it does not take the focus.
 HIDDEN_SWITCH = "--no-startup-window"
+
+# Seconds a browser process gets to exit after it was asked to.
+EXIT_SECONDS = 5.0
 
 
 def _loopback(host: str) -> bool:
@@ -64,3 +69,13 @@ def proxy_args(proxy: str | None, bypass: Collection[str], transport: str) -> li
     if bypass:
         args.append(f"--proxy-bypass-list={';'.join(bypass)}")
     return args
+
+
+async def stop_process(process: asyncio.subprocess.Process) -> None:
+    """Wait for a browser that was asked to exit, and kill it when it does not."""
+    try:
+        await asyncio.wait_for(process.wait(), timeout=EXIT_SECONDS)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await process.wait()

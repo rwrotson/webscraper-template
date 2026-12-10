@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import sys
 import tempfile
 import types
@@ -13,7 +14,7 @@ from unittest.mock import ANY
 
 import pytest
 
-from scraper import HttpSettings
+from scraper import HttpSettings, extra_requirement
 from scraper.core import ConfigurationError, SourceError
 from scraper.http import (
     BrowserFetcher,
@@ -27,6 +28,7 @@ from scraper.http import (
 )
 from scraper.http import browser as browser_module
 from scraper.http import client as client_module
+from scraper.http import launch as launch_module
 
 
 class FakeError(Exception):
@@ -68,6 +70,11 @@ class Scenario:
     reported: object = None
     own_page_fails: bool = False
     reads: int = 0
+    content_type: str = "text/html"
+
+    # Launches whose browser is gone: new pages of it fail, and it reports itself closed.
+    dead: set[int] = field(default_factory=set)
+    page_close_fails: bool = False
 
     # Navigations and CDP commands, in their order.
     events: list[str] = field(default_factory=list)
@@ -86,9 +93,10 @@ class FakeResponse:
     status: int
     request: FakeRequest
     frame: object
+    content_type: str = "text/html"
 
     async def all_headers(self) -> dict[str, str]:
-        return {"content-type": "text/html", "x-status": str(self.status)}
+        return {"content-type": self.content_type, "x-status": str(self.status)}
 
 
 @dataclass
@@ -149,7 +157,12 @@ class FakePage:
         self.scenario.events.append(f"goto {url}")
         self.url = url
         responses = [
-            FakeResponse(s, FakeRequest(navigation=True), self.main_frame)
+            FakeResponse(
+                s,
+                FakeRequest(navigation=True),
+                self.main_frame,
+                self.scenario.content_type,
+            )
             for s in self.scenario.statuses
         ]
         responses.insert(1, FakeResponse(200, FakeRequest(navigation=False), self.main_frame))
@@ -196,6 +209,8 @@ class FakePage:
 
     async def close(self) -> None:
         self.closed = True
+        if self.scenario.page_close_fails:
+            raise FakeError("Target closed")
 
 
 class FakeProcess:
@@ -231,8 +246,14 @@ class FakePageEvent:
 @dataclass
 class FakeContext:
     scenario: Scenario
+    launch: int = 0
+
+    def is_closed(self) -> bool:
+        return self.launch in self.scenario.dead
 
     async def new_page(self) -> FakePage:
+        if self.is_closed():
+            raise FakeError("Target page, context or browser has been closed")
         page = FakePage(self.scenario)
         self.scenario.pages.append(page)
         return page
@@ -272,6 +293,9 @@ class FakeBrowser:
     def contexts(self) -> list[FakeContext]:
         return [FakeContext(self.scenario)]
 
+    def is_connected(self) -> bool:
+        return not self.scenario.dead
+
     async def new_browser_cdp_session(self) -> FakeSession:
         return FakeSession(self.scenario)
 
@@ -296,7 +320,7 @@ class FakeChromium:
         self.scenario.launches.append(options)
         if self.scenario.launch_fails:
             raise FakeError(self.scenario.launch_error)
-        return FakeContext(self.scenario)
+        return FakeContext(self.scenario, len(self.scenario.launches))
 
 
 @dataclass
@@ -316,8 +340,14 @@ def scenario(monkeypatch: pytest.MonkeyPatch) -> Iterator[Scenario]:
     state = Scenario()
     profiles: list[tempfile.TemporaryDirectory[str]] = []
 
-    def tracked_directory(prefix: str) -> tempfile.TemporaryDirectory[str]:
-        directory = tempfile.TemporaryDirectory(prefix=prefix)
+    def tracked_directory(
+        prefix: str,
+        ignore_cleanup_errors: bool,
+    ) -> tempfile.TemporaryDirectory[str]:
+        directory = tempfile.TemporaryDirectory(
+            prefix=prefix,
+            ignore_cleanup_errors=ignore_cleanup_errors,
+        )
         profiles.append(directory)
         return directory
 
@@ -445,7 +475,7 @@ async def test_missing_chromium_is_a_configuration_error(scenario: Scenario) -> 
 def test_missing_extra_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "patchright", None)
 
-    with pytest.raises(ConfigurationError, match=r"scraper\[browser\]"):
+    with pytest.raises(ConfigurationError, match=re.escape(extra_requirement("browser"))):
         BrowserFetcher(timeout=5, max_bytes=5)
 
 
@@ -888,7 +918,7 @@ async def test_a_hidden_browser_that_does_not_exit_is_killed(
     scenario: Scenario,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(browser_module, "_EXIT_SECONDS", 0.01)
+    monkeypatch.setattr(launch_module, "EXIT_SECONDS", 0.01)
     scenario.process_ignores_close = True
     fetcher = BrowserFetcher(timeout=5, max_bytes=100, mode=HIDDEN)
 
@@ -1181,3 +1211,125 @@ async def test_a_temporary_profile_keeps_no_identity(
     await fetcher.fetch(PAGE)
 
     assert scenario.reads == 0
+
+
+POST = Request("POST", "https://example.com/search", body=b"id=0")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("request_", [PAGE, POST])
+async def test_a_page_that_cannot_open_is_a_transport_error(
+    scenario: Scenario,
+    request_: Request,
+) -> None:
+    fetcher = BrowserFetcher(timeout=5, max_bytes=100)
+
+    async def die() -> FakePage:
+        raise FakeError("Target page, context or browser has been closed")
+
+    (await fetcher._open()).new_page = die  # type: ignore[assignment, method-assign]
+
+    with pytest.raises(TransportError, match="has been closed"):
+        await fetcher.fetch(request_)
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_does_not_close_keeps_its_result_and_error(scenario: Scenario) -> None:
+    scenario.page_close_fails = True
+    fetcher = BrowserFetcher(timeout=5, max_bytes=100)
+
+    assert (await fetcher.fetch(PAGE)).text == "<html>page</html>"
+    scenario.goto_fails = True
+    with pytest.raises(TransportError, match="ERR_CONNECTION_RESET"):
+        await fetcher.fetch(PAGE)
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_dead_browser_is_replaced_once(scenario: Scenario) -> None:
+    fetcher = BrowserFetcher(timeout=5, max_bytes=100)
+    await fetcher.fetch(PAGE)
+    profile = str(scenario.launches[0]["user_data_dir"])
+    scenario.dead.add(1)
+
+    await asyncio.gather(fetcher.fetch(PAGE), fetcher.fetch(PAGE))
+
+    assert len(scenario.launches) == 2
+    assert scenario.closed == ["context", "playwright"]
+    assert not await asyncio.to_thread(Path(profile).exists)
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_disconnected_hidden_browser_is_replaced(scenario: Scenario) -> None:
+    fetcher = BrowserFetcher(timeout=5, max_bytes=100, mode=HIDDEN)
+    await fetcher.fetch(PAGE)
+    scenario.dead.add(1)
+
+    await fetcher.fetch(PAGE)
+
+    assert len(scenario.processes) == 2
+    assert scenario.processes[0].returncode == 0
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_page_leaves_a_live_browser_open(scenario: Scenario) -> None:
+    fetcher = BrowserFetcher(timeout=5, max_bytes=100)
+    scenario.goto_fails = True
+    with pytest.raises(TransportError):
+        await fetcher.fetch(PAGE)
+    scenario.goto_fails = False
+
+    await fetcher.fetch(PAGE)
+
+    assert len(scenario.launches) == 1
+    assert scenario.closed == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_mask_read_is_tried_once_per_launch(scenario: Scenario) -> None:
+    fetcher = client_module._browser(MASKED, None)
+
+    await fetcher.fetch(PAGE)
+    await fetcher.fetch(PAGE)
+    assert scenario.reads == 1
+    scenario.dead.add(1)
+    await fetcher.fetch(PAGE)
+
+    assert scenario.reads == 2
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_mask_read_of_a_dead_browser_is_not_kept_for_its_replacement(
+    scenario: Scenario,
+    page_report: Callable[..., str],
+) -> None:
+    fetcher = client_module._browser(MASKED, None)
+    assert isinstance(fetcher, BrowserFetcher)
+    old = await fetcher._open()
+    page = await old.new_page()
+    scenario.dead.add(1)
+    await fetcher._open()
+    scenario.dead.clear()
+
+    await fetcher._prepare(old, page)
+    scenario.reported = page_report()
+    await fetcher.fetch(PAGE)
+
+    assert len(emulations(scenario)) == 1
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_rendered_page_is_decoded_as_utf_8(scenario: Scenario) -> None:
+    scenario.html = "<html>Кино</html>"
+    scenario.content_type = "text/html; charset=windows-1251"
+    fetcher = BrowserFetcher(timeout=5, max_bytes=100)
+
+    response = await fetcher.fetch(PAGE)
+
+    assert response.text == "<html>Кино</html>"
+    await fetcher.aclose()

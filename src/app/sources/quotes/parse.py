@@ -16,7 +16,7 @@ from scraper.html import attribute, parse_html, text_of
 logger = logging.getLogger(__name__)
 
 
-def author_hits(content: bytes, url: str) -> list[SearchHit]:
+def author_hits(content: bytes | str, url: str) -> list[SearchHit]:
     """Read the authors a quote listing names: one hit per author, in listing order.
 
     The hit's text is the author's name alone, so a searched name can reach the search
@@ -36,7 +36,7 @@ def author_hits(content: bytes, url: str) -> list[SearchHit]:
     return hits
 
 
-def parse_author(content: bytes, url: str) -> Author | None:
+def parse_author(content: bytes | str, url: str) -> Author | None:
     """Read one author's page; None when the page shows no author."""
     document = parse_html(content)
     details = document.css_first("div.author-details")

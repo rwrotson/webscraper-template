@@ -19,6 +19,7 @@ from scraper.http import (
     solve,
 )
 from scraper.http import client as client_module
+from scraper.http import launch as launch_module
 from scraper.http import nodriver as nodriver_module
 
 
@@ -29,6 +30,7 @@ class FakeTab:
     status: int | None = 200
     url: str = "about:blank"
     content: str = "<html>ready</html>"
+    content_type: str = "text/html"
     content_sequence: list[str] = field(default_factory=list)
     navigation_status: int = 200
     callback: Callable[[object], None] | None = None
@@ -61,7 +63,7 @@ class FakeTab:
                     response=SimpleNamespace(
                         url=command,
                         status=self.status,
-                        headers={"Content-Type": "text/html"},
+                        headers={"Content-Type": self.content_type},
                     ),
                 ),
             )
@@ -155,10 +157,18 @@ class FakeProcess:
     """Record whether shutdown waited for the subprocess."""
 
     waited: bool = False
+    returncode: int | None = None
+    hangs: bool = False
+    killed: bool = False
 
     async def wait(self) -> int:
+        if self.hangs and not self.killed:
+            await asyncio.Event().wait()
         self.waited = True
         return 0
+
+    def kill(self) -> None:
+        self.killed = True
 
 
 @dataclass
@@ -171,15 +181,19 @@ class FakeBrowser:
     _process: FakeProcess = field(default_factory=FakeProcess)
     targets: list[FakeTab] = field(default_factory=list)
     commands: list[object] = field(default_factory=list)
+    socket: SimpleNamespace = field(default_factory=lambda: SimpleNamespace(close_code=None))
     refuses_targets: bool = False
     refusals: int = 0
     opens: int = 0
+    get_error: Exception | None = None
 
     # The second tab opened, when the test gives one: the browser's own page is read there.
     scratch: FakeTab | None = None
 
     async def get(self, url: str, *, new_tab: bool) -> FakeTab:
         self.opens += 1
+        if self.get_error is not None:
+            raise self.get_error
         return self.scratch if self.opens == 2 and self.scratch is not None else self.tab
 
     async def send(self, command: object) -> str:
@@ -939,3 +953,181 @@ async def test_a_temporary_profile_keeps_no_identity(scenario: Scenario) -> None
     await fetcher.fetch(PAGE)
 
     assert scenario.tab.identity_reads == 0
+
+
+class ConnectionLost(Exception):  # noqa: N818 -- as websockets.ConnectionClosed, of no known base
+    pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ConnectionLost("gone"), OSError("gone"), RuntimeError("gone")])
+async def test_a_tab_that_cannot_open_is_a_transport_error(
+    scenario: Scenario,
+    error: Exception,
+) -> None:
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100)
+    await fetcher._open()
+    assert scenario.browser is not None
+    scenario.browser.get_error = error
+
+    with pytest.raises(TransportError, match="could not open a tab: gone"):
+        await fetcher.fetch(PAGE)
+    await fetcher.aclose()
+
+
+class LostTab(FakeTab):
+    """A tab whose connection closes: every command, and closing it, fails."""
+
+    async def send(self, command: object) -> object:
+        raise ConnectionLost("connection closed")
+
+    async def close(self) -> None:
+        self.closed = True
+        raise RuntimeError("cannot close")
+
+
+@pytest.mark.asyncio
+async def test_a_lost_connection_is_a_transport_error(scenario: Scenario) -> None:
+    scenario.tab = LostTab()
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100)
+
+    with pytest.raises(TransportError, match="ConnectionLost: connection closed"):
+        await fetcher.fetch(PAGE)
+    assert scenario.tab.closed
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [BrowserMode.HEADLESS, BrowserMode.HIDDEN])
+async def test_a_tab_that_cannot_be_prepared_is_closed(
+    scenario: Scenario,
+    page_report: Callable[..., str],
+    mode: BrowserMode,
+) -> None:
+    scenario.tab = LostTab()
+    scenario.scratch = FakeTab(reported=page_report())
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100, mode=mode, mask_headless=True)
+
+    with pytest.raises(TransportError, match="could not open a tab: connection closed"):
+        await fetcher.fetch(PAGE)
+    assert scenario.tab.closed
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [RuntimeError("no tab"), FakeProtocolError("no tab")])
+async def test_a_mask_tab_that_cannot_open_leaves_the_browser_unmasked(
+    scenario: Scenario,
+    error: Exception,
+) -> None:
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100, mask_headless=True)
+    browser = await fetcher._open()
+    assert isinstance(browser, FakeBrowser)
+    browser.get_error = error
+
+    assert await fetcher._read_mask(browser, nodriver_module._module()) is None
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_bare_launch_exception_is_a_transport_error(scenario: Scenario) -> None:
+    scenario.launch_error = Exception("Failed to connect to browser")
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100)
+
+    with pytest.raises(TransportError, match="browser launch failed: Failed to connect"):
+        await fetcher.fetch(PAGE)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("death", ["process", "connection"])
+async def test_a_dead_browser_is_replaced_once(scenario: Scenario, death: str) -> None:
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100)
+    await fetcher.fetch(PAGE)
+    dead = scenario.browser
+    assert dead is not None
+    if death == "process":
+        dead._process.returncode = -9
+    else:
+        dead.socket.close_code = 1006
+
+    await asyncio.gather(fetcher.fetch(PAGE), fetcher.fetch(PAGE))
+
+    assert len(scenario.launched) == 2
+    assert dead.stopped
+    assert dead._process.waited
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_page_leaves_a_live_browser_open(scenario: Scenario) -> None:
+    fetcher = NodriverFetcher(timeout=0.05, max_bytes=100)
+    scenario.tab.status, scenario.tab.content = None, ""
+    with pytest.raises(TransportError):
+        await fetcher.fetch(PAGE)
+    scenario.tab.status, scenario.tab.content = 200, "ok"
+
+    await fetcher.fetch(PAGE)
+
+    assert len(scenario.launched) == 1
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_mask_read_is_tried_once_per_launch(scenario: Scenario) -> None:
+    scenario.scratch = RefusingTab()
+    fetcher = client_module._nodriver(MASKED, None)
+
+    await fetcher.fetch(PAGE)
+    await fetcher.fetch(PAGE)
+
+    assert scenario.browser is not None
+    assert scenario.browser.opens == 3
+    scenario.browser._process.returncode = 1
+    await fetcher.fetch(PAGE)
+    assert scenario.browser.opens == 2
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_mask_read_of_a_dead_browser_is_not_kept_for_its_replacement(
+    scenario: Scenario,
+) -> None:
+    scenario.scratch = RefusingTab()
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100, mask_headless=True)
+    old = await fetcher._open()
+    old.opens = 1  # type: ignore[attr-defined]
+    old._process.returncode = 1  # type: ignore[union-attr, misc]
+    await fetcher._open()
+
+    await fetcher._prepare(old, nodriver_module._module(), scenario.tab)  # type: ignore[arg-type]
+
+    assert not fetcher._mask_read
+    await fetcher.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_browser_that_does_not_exit_is_killed(
+    scenario: Scenario,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(launch_module, "EXIT_SECONDS", 0.01)
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100)
+    await fetcher.fetch(PAGE)
+    assert scenario.browser is not None
+    scenario.browser._process.hangs = True
+
+    await fetcher.aclose()
+
+    assert scenario.browser._process.killed
+
+
+@pytest.mark.asyncio
+async def test_a_rendered_page_is_decoded_as_utf_8(scenario: Scenario) -> None:
+    scenario.tab.content = "<html>Кино</html>"
+    scenario.tab.content_type = "text/html; charset=windows-1251"
+    fetcher = NodriverFetcher(timeout=5, max_bytes=100)
+
+    response = await fetcher.fetch(PAGE)
+
+    assert response.text == "<html>Кино</html>"
+    await fetcher.aclose()

@@ -196,3 +196,72 @@ async def test_aclose_closes_every_browser() -> None:
     await sessions.aclose()
 
     assert all(browser.closed for browser in factory.opened)
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_upgrade_does_not_hold_the_session() -> None:
+    sessions = BrowserSessions()
+    factory = Factory()
+    reader = asyncio.create_task(borrow(sessions, factory, hold=0.05))
+    await asyncio.sleep(0)
+    upgrade = asyncio.create_task(borrow(sessions, factory, mode=BrowserMode.HEADED))
+    await asyncio.sleep(0.01)
+
+    upgrade.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await upgrade
+    later = await asyncio.wait_for(borrow(sessions, factory), timeout=1)
+
+    assert later is await reader
+
+
+@dataclass
+class Stuck(Browser):
+    async def aclose(self) -> None:
+        await super().aclose()
+        raise RuntimeError("stuck")
+
+
+@dataclass
+class StuckFactory(Factory):
+    def __call__(self, settings: HttpSettings, proxy: str | None) -> Fetcher:
+        browser = Stuck(mode=BrowserMode.of(settings))
+        self.opened.append(browser)
+        return browser
+
+
+@pytest.mark.asyncio
+async def test_a_broken_browser_that_does_not_close_keeps_its_error_and_wakes_waiters() -> None:
+    sessions = BrowserSessions()
+    factory = StuckFactory()
+
+    async def fail() -> None:
+        async with sessions.use(Escalation.BROWSER, factory, SETTINGS, None, BrowserMode.HEADLESS):
+            await asyncio.sleep(0.02)
+            raise ConfigurationError("not installed")
+
+    failing = asyncio.create_task(fail())
+    await asyncio.sleep(0)
+    headed = asyncio.create_task(borrow(sessions, factory, mode=BrowserMode.HEADED))
+
+    with pytest.raises(ConfigurationError, match="not installed"):
+        await failing
+    await asyncio.wait_for(headed, timeout=1)
+
+    assert [browser.mode for browser in factory.opened] == [
+        BrowserMode.HEADLESS,
+        BrowserMode.HEADED,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_aclose_closes_the_rest_after_a_failure() -> None:
+    sessions = BrowserSessions()
+    factory = StuckFactory()
+    await borrow(sessions, factory)
+    await borrow(sessions, factory, proxy="direct")
+
+    with pytest.raises(RuntimeError, match="stuck"):
+        await sessions.aclose()
+
+    assert [browser.closed for browser in factory.opened] == [True, True]

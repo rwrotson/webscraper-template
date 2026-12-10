@@ -1,4 +1,5 @@
 import asyncio
+import json
 from dataclasses import dataclass, field
 
 import pytest
@@ -295,3 +296,19 @@ def test_the_mouse_approaches_the_checkbox_in_steps() -> None:
     assert len(path) == solve.MOUSE_STEPS
     assert path[0].x < path[-2].x < path[-1].x
     assert path[-1] == Point(100, 50)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        ((False, 1, "u", 200), (False, 2, "u", 200), (False, 2, "u", 200)),
+        ((True, 1, "u", 200), (False, 2, "u", 200), (True, 2, "u", 200)),
+        ((False, 1, "u", 200), (False, 1, "v", 200), None),
+    ],
+)
+def test_content_read_while_loading_is_not_the_loaded_page(
+    before: tuple[object, ...],
+    after: tuple[object, ...],
+    expected: tuple[object, ...] | None,
+) -> None:
+    assert solve.around_content(json.dumps(before), json.dumps(after)) == expected
