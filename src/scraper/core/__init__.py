@@ -11,8 +11,10 @@ from .errors import (
     SourceError,
 )
 from .events import TRACE_ATTRIBUTE, TraceEvent, TraceFilter, trace, trace_fields, trace_scope
+from .package import DISTRIBUTION, extra_requirement, package_version
 
 __all__ = [
+    "DISTRIBUTION",
     "TRACE_ATTRIBUTE",
     "BlockedError",
     "ConfigurationError",
@@ -25,6 +27,8 @@ __all__ = [
     "TraceFilter",
     "adapter_deadline",
     "adapter_time_left",
+    "extra_requirement",
+    "package_version",
     "pause_adapter_timeout",
     "trace",
     "trace_fields",

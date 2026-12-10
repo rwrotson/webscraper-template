@@ -147,5 +147,5 @@ def test_direct_ignores_the_environment_proxy(sessions: list[FakeSession]) -> No
 def test_missing_extra_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "curl_cffi", None)
 
-    with pytest.raises(ConfigurationError, match=r"scraper\[stealth\]"):
+    with pytest.raises(ConfigurationError, match=r"\[stealth\]"):
         ImpersonateFetcher(timeout=5, max_bytes=3)

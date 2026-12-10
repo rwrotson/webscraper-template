@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
-from importlib.metadata import PackageNotFoundError, version
+
+from scraper.core import DISTRIBUTION, package_version
 
 
 class Profile(StrEnum):
@@ -63,18 +64,10 @@ FIREFOX = BrowserIdentity(
 BROWSERS = (CHROME, FIREFOX)
 
 
-def package_version() -> str:
-    """Return the installed webscraper-template version, or '0' when run from an unbuilt tree."""
-    try:
-        return version("webscraper-template")
-    except PackageNotFoundError:
-        return "0"
-
-
 def api_headers(contact: str) -> dict[str, str]:
     """Return headers with the honest User-Agent that API policies require."""
     return {
-        "user-agent": f"webscraper-template/{package_version()} (+{contact})",
+        "user-agent": f"{DISTRIBUTION}/{package_version()} (+{contact})",
         "accept": "application/json",
     }
 

@@ -4,7 +4,14 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from scraper import Requirement, SourceAccess, SourceInfo, SourceState, SourceStatus
+from scraper import (
+    Requirement,
+    SourceAccess,
+    SourceInfo,
+    SourceState,
+    SourceStatus,
+    extra_requirement,
+)
 from scraper.cli.render import (
     OutputFormat,
     env_variable,
@@ -63,7 +70,7 @@ INFOS = [
         group="extra",
         requires=[],
         status=SourceStatus(
-            source="paid", state=SourceState.MISSING_EXTRA, detail="scraper[browser]"
+            source="paid", state=SourceState.MISSING_EXTRA, detail=extra_requirement("browser")
         ),
         access=SourceAccess(),
         default=False,
@@ -97,7 +104,7 @@ def test_sources(output: OutputFormat) -> None:
         assert "missing SCRAPER_SOURCES__QUOTES__TOKEN" in text
         assert "ready; set SCRAPER_SOURCES__OPTIONAL__KEY for extra facts" in text
         assert "disabled: no permitted HTML transports" in text
-        assert "missing extra: scraper[browser]" in text
+        assert f"missing extra: {extra_requirement('browser')}" in text
         assert "API" in text
         assert "HTML (httpx → patchright → nodriver)" in text
         assert "yes" in text

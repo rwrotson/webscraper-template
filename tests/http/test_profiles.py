@@ -1,7 +1,6 @@
-import importlib.metadata
-
 import pytest
 
+from scraper import DISTRIBUTION, package_version
 from scraper.http import BROWSERS, CHROME, api_headers, browser_headers, profiles
 
 
@@ -9,18 +8,9 @@ def test_api_headers_identify_webscraper_template_honestly() -> None:
     headers = api_headers("https://example.org/contact")
 
     assert headers["user-agent"] == (
-        f"webscraper-template/{importlib.metadata.version('webscraper-template')} (+https://example.org/contact)"
+        f"{DISTRIBUTION}/{package_version()} (+https://example.org/contact)"
     )
     assert headers["accept"] == "application/json"
-
-
-def test_unbuilt_tree_reports_version_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    def missing(name: str) -> str:
-        raise importlib.metadata.PackageNotFoundError(name)
-
-    monkeypatch.setattr(profiles, "version", missing)
-
-    assert profiles.package_version() == "0"
 
 
 @pytest.mark.parametrize("identity", BROWSERS)

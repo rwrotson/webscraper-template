@@ -13,7 +13,6 @@ from collections.abc import Mapping
 from contextvars import ContextVar, Token
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
-from importlib.metadata import version
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -21,7 +20,14 @@ from typing import Self
 import structlog
 from pydantic import BaseModel, ValidationError
 
-from scraper import TRACE_ATTRIBUTE, ConfigurationError, ScraperError, TraceEvent, TraceFilter
+from scraper import (
+    TRACE_ATTRIBUTE,
+    ConfigurationError,
+    ScraperError,
+    TraceEvent,
+    TraceFilter,
+    package_version,
+)
 from scraper.logs.settings import RunLogSettings
 from scraper.logs.setup import add_trace_fields
 
@@ -308,7 +314,7 @@ class RunJournal:
             command=self.command,
             label=self.label,
             argv=self.argv,
-            version=version("webscraper-template"),
+            version=package_version(),
             python=sys.version.split()[0],
             platform=platform.platform(),
             pid=os.getpid(),
@@ -367,7 +373,7 @@ class RunJournal:
             command=self.command,
             label=self.label,
             argv=self.argv,
-            version=version("webscraper-template"),
+            version=package_version(),
             outcome=outcome,
             exit_code=exit_code,
             result=self._result,

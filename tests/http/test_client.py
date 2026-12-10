@@ -12,6 +12,7 @@ import pytest
 from pydantic import SecretStr
 
 from scraper import (
+    DISTRIBUTION,
     CacheSettings,
     Escalation,
     HttpSettings,
@@ -212,7 +213,7 @@ async def test_api_requests_are_honest_and_cached(tmp_path: Path) -> None:
     setup.cache.close()
 
     [request] = setup.server.requests
-    assert request.headers["user-agent"].startswith("webscraper-template/")
+    assert request.headers["user-agent"].startswith(f"{DISTRIBUTION}/")
     assert request.headers["user-agent"].endswith("(+https://c)")
     assert request.headers["x-source"] == "test"
     assert first.json() == second.json() == {"ok": True}

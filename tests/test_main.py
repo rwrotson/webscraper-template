@@ -5,6 +5,7 @@ from types import ModuleType
 import pytest
 
 import scraper.cli.app as cli_app
+from scraper import extra_requirement
 from scraper.main import main
 
 
@@ -52,7 +53,7 @@ def test_main_reports_missing_cli_extra(
         main()
 
     assert error.value.code == 1
-    assert "scraper[cli]" in capsys.readouterr().err
+    assert extra_requirement("cli") in capsys.readouterr().err
 
 
 def test_main_reraises_unrelated_import_errors(monkeypatch: pytest.MonkeyPatch) -> None:

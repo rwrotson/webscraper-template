@@ -1,3 +1,5 @@
+from scraper import extra_requirement
+
 try:
     from .runs import (
         RunJournal,
@@ -16,7 +18,7 @@ except ModuleNotFoundError as error:
     if error.name != "structlog":
         raise
     raise ModuleNotFoundError(
-        "scraper.logs requires the 'logs' extra; install 'scraper[logs]'",
+        f"scraper.logs requires the 'logs' extra; install '{extra_requirement('logs')}'",
         name=error.name,
     ) from error
 

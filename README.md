@@ -32,7 +32,7 @@ The [architecture](docs/architecture.md) describes the layers, the import contra
 
 The engine stays `scraper`, and the `SCRAPER_*` prefix stays. What changes is the project layer — and the name of the distribution:
 
-1. Copy the repository, then set `[project] name` in `pyproject.toml` (the distribution name `version()` and the User-Agent's `webscraper-template/<version>` prefix come from it) and the author.
+1. Copy the repository, then set `[project] name` in `pyproject.toml` and the author, and change `DISTRIBUTION` in `src/scraper/core/package.py` to the same name (a test checks they match). The version, the User-Agent's `<name>/<version>` prefix, and the install hints come from the constant. Rename the `webscraper-template[logs]` self-reference in the `cli` extra and the name in `.github/workflows/ci.yml` too, then run `uv lock`.
 2. Replace `http.contact` (`DEFAULT_CONTACT` in `src/scraper/config.py`) with the real contact URL or e-mail address of your project. The honest User-Agent of the API profile carries it; a placeholder address is not polite.
 3. Replace the sources: delete `src/app/sources/{books,quotes}/`, add one package per real source, and update `AppSources`, `AppSettings.default_sources`, and `ADAPTERS` in the app layer — follow [Adding a source](docs/architecture.md#adding-a-source).
 4. Re-record the fixtures for your sources (`scripts/record_fixtures.py`), drop the demo tests, and keep the test suite offline.

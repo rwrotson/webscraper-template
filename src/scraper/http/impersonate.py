@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from scraper.config import DIRECT
-from scraper.core import ConfigurationError
+from scraper.core import ConfigurationError, extra_requirement
 from scraper.http.launch import bypassed
 from scraper.http.messages import (
     Request,
@@ -18,7 +18,9 @@ if TYPE_CHECKING:
     from curl_cffi.requests import AsyncSession
     from curl_cffi.requests import Response as CurlResponse
 
-MISSING_EXTRA = "TLS impersonation needs the 'stealth' extra: pip install 'scraper[stealth]'"
+MISSING_EXTRA = (
+    f"TLS impersonation needs the 'stealth' extra: pip install '{extra_requirement('stealth')}'"
+)
 
 
 class ImpersonateFetcher:
