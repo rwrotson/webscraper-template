@@ -62,10 +62,12 @@ The image ships the whole template with Chrome already installed, so a source th
 docker compose build
 docker compose run --rm webscraper            # the demo scrape: the same table and exit codes as on the host
 docker compose run --rm webscraper sources    # any subcommand or flag of python -m app
-docker compose watch                          # development: sync src/ into the running container, rebuild on lock changes
+docker compose run --rm --build webscraper    # the same after a change of the sources
 ```
 
 The image is `linux/amd64` — Chrome for Linux ships as an amd64 package — so on Apple Silicon Docker Desktop runs it through Rosetta.
+
+The container reads the `SCRAPER_*` settings of `.env`, except the few that `compose.yml` fixes. It runs as user 1000; on a Linux host with another user id, set `APP_UID` and `APP_GID` in `.env` so that the mounted directories stay writable.
 
 Two directories are mounted from the repository root, so a removed container loses nothing the run collected:
 

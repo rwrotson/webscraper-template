@@ -219,8 +219,10 @@ __marimo__/
 !/media/screenshots/
 !/media/screenshots/.gitkeep
 
-# Docker volume with the response cache (stage 7)
-/data/
+# Docker volume with the response cache; the directory is tracked, because Docker would
+# create a missing one as root
+/data/*
+!/data/.gitkeep
 
 # Misc
 .DS_Store
