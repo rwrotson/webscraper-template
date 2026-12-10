@@ -24,6 +24,10 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked --all-groups
+      # The other hooks; the skipped ones are the steps below.
+      - run: uv run --no-sync pre-commit run --all-files
+        env:
+          SKIP: ruff-check,ruff-format,lint-imports,mypy
       - run: uv run --no-sync poe fmt-check
       - run: uv run --no-sync poe lint
       - run: uv run --no-sync poe lint-imports
@@ -58,6 +62,20 @@ jobs:
       - run: uv pip install --resolution lowest-direct --group dev -e ".[cli,stealth,browser]"
       - run: .venv/bin/pytest -W default::DeprecationWarning
 
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      # The runner's user owns the checkout, whose logs/ and data/ the container writes to.
+      APP_UID: "1001"
+      APP_GID: "1001"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker compose build
+      - run: docker compose run --rm --entrypoint google-chrome webscraper --version
+      - run: docker compose run --rm webscraper sources
+      - name: The run journal reached the host
+        run: test -s logs/runs.jsonl
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -84,14 +102,14 @@ jobs:
           output="$(uv run --isolated --no-project --with "$wheel" python -c 'from app.main import main' 2>&1)" || status=$?
           echo "$output"
           [ "$status" -eq 1 ]
-          grep -qF "scraper[cli]" <<< "$output"
+          grep -qF "webscraper-template[cli]" <<< "$output"
           # Both console scripts exist in a base install and name the missing extra.
           for script in scrape scraper; do
             status=0
             output="$(uv run --isolated --no-project --with "$wheel" "$script" 2>&1)" || status=$?
             echo "$output"
             [ "$status" -eq 1 ]
-            grep -qF "scraper[cli]" <<< "$output"
+            grep -qF "webscraper-template[cli]" <<< "$output"
           done
           # With the cli extra both console scripts work.
           uv run --isolated --no-project --with "webscraper-template[cli] @ file://$PWD/$wheel" scrape --help
