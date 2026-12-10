@@ -132,7 +132,7 @@ def test_default_user_directories_name_the_app() -> None:
     """The real platformdirs defaults; the imported names bypass isolated_user_dirs."""
     assert default_config_file().parts[-2:] == ("scraper", "config.toml")
     assert default_cache_file().parts[-2:] == ("scraper", "responses.sqlite")
-    assert default_log_dir().parts[-1] == "scraper"
+    assert "scraper" in default_log_dir().parts[-2:]  # Linux appends "log"
 
 
 @pytest.mark.parametrize(
