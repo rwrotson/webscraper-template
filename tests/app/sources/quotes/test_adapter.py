@@ -126,3 +126,28 @@ def test_resolves_the_hosts_of_the_source(url: str, expected: bool) -> None:
 
 def test_status_is_ready() -> None:
     assert make().status().state is SourceState.READY
+
+
+@pytest.mark.asyncio
+async def test_an_author_is_decoded_with_the_declared_charset() -> None:
+    listing = str(load("demo")[f"GET {LISTING}"]["body"]).encode()
+    page = (
+        "<title>Quotes to Scrape</title><div class='author-details'>"
+        "<h3 class='author-title'>Эйнштейн</h3></div>"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == LISTING:
+            return httpx.Response(200, content=listing)
+        return httpx.Response(
+            200,
+            content=page.encode("cp1251"),
+            headers={"content-type": "text/html; charset=windows-1251"},
+        )
+
+    adapter = make(httpx.MockTransport(handler))
+
+    author = await adapter.author("Albert Einstein")
+
+    await adapter.aclose()
+    assert author.name == "Эйнштейн"

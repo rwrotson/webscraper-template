@@ -157,20 +157,6 @@ async def test_find_without_a_matching_hit_is_not_found(term: str, results: str)
         await found(adapter, term)
 
 
-@pytest.mark.asyncio
-async def test_fetch_reads_one_page_through_the_read_hook() -> None:
-    requested: list[str] = []
-    adapter = shop({"https://example.org/missing": "the page"}, requested)
-
-    try:
-        response = await adapter.fetch("https://example.org/missing")
-    finally:
-        await adapter.aclose()
-
-    assert response.content == b"the page"
-    assert requested == ["https://example.org/missing"]
-
-
 def test_the_search_client_is_the_page_client() -> None:
     adapter = shop({}, [])
 

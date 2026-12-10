@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from scraper import (
+    Escalation,
     HttpAdapter,
     HttpResources,
     PerSourceSettings,
@@ -13,6 +14,7 @@ from scraper import (
     SourceSettings,
     SourceState,
     SourceStatus,
+    extra_requirement,
 )
 
 
@@ -172,6 +174,40 @@ def test_status_is_disabled_without_permitted_html_transports() -> None:
     status = adapter.status()
 
     assert (status.state, status.detail) == (SourceState.DISABLED, "no permitted HTML transports")
+
+
+def test_status_reports_a_missing_extra_when_no_transport_is_installed() -> None:
+    adapter = _BrowserAdapter(
+        ScrapeConfig(
+            sources=_Sources(
+                windowed=SourceSettings(
+                    html_transports=(Escalation.IMPERSONATE, Escalation.BROWSER)
+                ),
+            ),
+        ),
+        HttpResources(installed=lambda package: False),
+    )
+
+    status = adapter.status()
+
+    assert status.state is SourceState.MISSING_EXTRA
+    assert status.detail == f"{extra_requirement('stealth')} or {extra_requirement('browser')}"
+    assert not status.ready
+
+
+def test_status_is_ready_when_one_transport_is_installed() -> None:
+    adapter = _BrowserAdapter(
+        ScrapeConfig(
+            sources=_Sources(
+                windowed=SourceSettings(
+                    html_transports=(Escalation.IMPERSONATE, Escalation.BROWSER)
+                ),
+            ),
+        ),
+        HttpResources(installed=lambda package: package == "patchright"),
+    )
+
+    assert adapter.status().ready
 
 
 def test_status_reports_a_missing_credential() -> None:

@@ -1,14 +1,22 @@
-"""Contract of one source behind the HTTP stack: its settings, status, and page fetches."""
+"""Contract of one source behind the HTTP stack: its settings, status, and HTTP client."""
 
-from abc import ABC, abstractmethod
+from abc import ABC
 from collections.abc import Mapping
 from enum import StrEnum
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from scraper.config import ClientSettings, ScrapeConfig, SourceSettings
-from scraper.http import ClientSpec, HttpClient, HttpResources, Profile, Response
+from scraper.config import ClientSettings, Escalation, ScrapeConfig, SourceSettings
+from scraper.core import extra_requirement
+from scraper.http import ClientSpec, HttpClient, HttpResources, Profile, escalation_steps
+
+# Extra that provides each optional transport.
+_TRANSPORT_EXTRAS = {
+    Escalation.IMPERSONATE: "stealth",
+    Escalation.BROWSER: "browser",
+    Escalation.NODRIVER: "nodriver",
+}
 
 
 class _Model(BaseModel):
@@ -147,6 +155,16 @@ class HttpAdapter(ABC):
                 state=SourceState.DISABLED,
                 detail="no permitted HTML transports",
             )
+        if self._reads_html and not escalation_steps(
+            self.client_settings.html_transports,
+            self.resources.installed,
+        ):
+            extras = (_TRANSPORT_EXTRAS[step] for step in self.client_settings.html_transports)
+            return SourceStatus(
+                source=self.name,
+                state=SourceState.MISSING_EXTRA,
+                detail=" or ".join(extra_requirement(extra) for extra in extras),
+            )
         missing = self.missing_credential()
         if missing is not None:
             return SourceStatus(
@@ -193,10 +211,6 @@ class HttpAdapter(ABC):
                 self.resources,
             )
         return self._client
-
-    @abstractmethod
-    async def fetch(self, url: str) -> Response:
-        """Fetch one page of this source and return its response."""
 
     async def aclose(self) -> None:
         """Close the HTTP client if it was opened."""

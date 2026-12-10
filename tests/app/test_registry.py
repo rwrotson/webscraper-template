@@ -1,7 +1,8 @@
 import pytest
 
-from app.registry import ADAPTERS, build_adapters, describe_sources
+from app.registry import ADAPTERS, build_adapters, describe_section, describe_sources
 from app.settings import AppSources
+from app.sources.base import SourceAdapter
 from app.sources.books import BooksAdapter
 from app.sources.quotes import QuotesAdapter
 from scraper import ConfigurationError, Profile, ScrapeConfig, SourceSettings
@@ -80,3 +81,24 @@ def test_describe_sources_reports_a_disabled_source() -> None:
 def test_describe_sources_rejects_unknown_default_sources(default_sources: tuple[str, ...]) -> None:
     with pytest.raises(ConfigurationError, match="unknown sources"):
         describe_sources(ScrapeConfig(default_sources=default_sources))
+
+
+def test_every_source_summarizes_its_section() -> None:
+    sections = {
+        "books": {"listings": 20, "read": 0, "books": []},
+        "quotes": {"authors": 1, "author": {"name": "Jane Austen"}},
+    }
+
+    assert {name: describe_section(name, section) for name, section in sections.items()} == {
+        "books": "20 listings, 0 read",
+        "quotes": "Jane Austen",
+    }
+
+
+def test_an_unknown_source_is_summarized_by_its_counts() -> None:
+    assert describe_section("other", {"pages": 2, "items": ["x"]}) == "2 pages"
+    assert describe_section("other", {}) == "no facts"
+
+
+def test_every_adapter_is_a_source_adapter() -> None:
+    assert all(issubclass(adapter, SourceAdapter) for adapter in ADAPTERS)

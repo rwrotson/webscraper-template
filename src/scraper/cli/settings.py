@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated
 
 from platformdirs import user_cache_path, user_config_path, user_data_path, user_log_path
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, Field
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -22,6 +22,7 @@ from scraper import (
     PerSourceSettings,
     ScrapeConfig,
 )
+from scraper.config import SourceNames
 from scraper.logs import LogSettings, RunLogSettings
 
 APP_NAME = "scraper"
@@ -37,10 +38,8 @@ _PROFILE_FIELDS = {"patchright_profile_dir": "patchright", "nodriver_profile_dir
 _toml_file: ContextVar[Path | None] = ContextVar("scraper_toml_file", default=None)
 
 
-def _split_names(value: object) -> object:
-    if isinstance(value, str):
-        return tuple(name.strip() for name in value.split(",") if name.strip())
-    return value
+# Source names from the environment: a comma-separated string, not JSON.
+type EnvSourceNames = Annotated[SourceNames, NoDecode]
 
 
 class Settings(BaseSettings):
@@ -61,8 +60,7 @@ class Settings(BaseSettings):
     )
     adapter_timeout: float = Field(default=30.0, gt=0, description="Seconds per adapter call")
 
-    # NoDecode: the environment gives a comma-separated string, not JSON.
-    default_sources: Annotated[tuple[str, ...], NoDecode, BeforeValidator(_split_names)] = Field(
+    default_sources: EnvSourceNames = Field(
         default=_DEFAULT_SOURCES,
         description="Source names a scrape runs when no source list is given",
     )
@@ -153,10 +151,16 @@ def env_fields(
             yield from env_fields(section, f"{variable}__")
 
 
-def load_settings(config_file: Path | None = None, **overrides: object) -> Settings:
+def load_settings[S: Settings = Settings](
+    config_file: Path | None = None,
+    *,
+    settings_class: type[S] = Settings,  # type: ignore[assignment]  # the default is S's default
+    **overrides: object,
+) -> S:
     """Load settings; `overrides` come from command-line flags and win over every file.
 
-    An explicitly named TOML file must exist; the default one is optional.
+    `settings_class` is the `Settings` subclass to build. An explicitly named TOML file
+    must exist; the default one is optional.
     """
     explicit = config_file or os.environ.get(CONFIG_FILE_VARIABLE) or None
     path = Path(explicit) if explicit else default_config_file()
@@ -164,6 +168,6 @@ def load_settings(config_file: Path | None = None, **overrides: object) -> Setti
         raise ConfigurationError(f"configuration file not found: {path}")
     token = _toml_file.set(path)
     try:
-        return Settings(**overrides)  # type: ignore[arg-type]  # overrides are field values
+        return settings_class(**overrides)  # type: ignore[arg-type]  # overrides are field values
     finally:
         _toml_file.reset(token)

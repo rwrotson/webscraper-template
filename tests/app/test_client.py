@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
@@ -7,6 +8,9 @@ import pytest
 
 from app.client import DEMO_TERM, ScrapeClient, _run_source
 from app.settings import AppSources
+from app.sources.base import SourceAdapter
+from app.sources.books import BooksAdapter
+from app.sources.quotes import QuotesAdapter
 from scraper import BlockedError, ConfigurationError, NotFoundError, ScrapeConfig
 from scraper.http import HttpResources
 from tests.conftest import fast_scrape_config
@@ -193,3 +197,46 @@ async def test_run_traces_the_adapter_ends(traced: Traced) -> None:
     assert ends[0]["facts"] == {"listings": 20, "read": 3}
     assert ends[0]["errors"] == []
     assert result["sources"] == {"books": "ok", "quotes": "ok"}
+
+
+async def test_a_failing_adapter_close_neither_raises_nor_leaves_the_others_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed: list[str] = []
+
+    async def failing(self: SourceAdapter) -> None:
+        closed.append(self.name)
+        raise OSError("boom")
+
+    async def closing(self: SourceAdapter) -> None:
+        closed.append(self.name)
+
+    monkeypatch.setattr(BooksAdapter, "aclose", failing)
+    monkeypatch.setattr(QuotesAdapter, "aclose", closing)
+
+    result = await run()
+
+    assert result["sources"] == {"books": "ok", "quotes": "ok"}
+    assert closed == ["books", "quotes"]
+
+
+async def test_a_failing_sessions_close_still_closes_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    config = fast_scrape_config(cache={"enabled": True, "path": tmp_path / "cache.sqlite"})
+    client = ScrapeClient(config)
+    await client.__aenter__()
+    resources = client._resources
+    assert resources is not None
+    assert resources.cache is not None
+
+    async def boom() -> None:
+        raise OSError("boom")
+
+    monkeypatch.setattr(resources.sessions, "aclose", boom)
+
+    await client.aclose()
+
+    with pytest.raises(sqlite3.ProgrammingError):
+        resources.cache._connection.execute("select 1")

@@ -12,10 +12,10 @@ Layers are listed from top to bottom. A layer imports any layer below it and nev
 | --- | --- | --- | --- | --- |
 | Application | `src/app/` | The `scrape` command: demo settings, the adapter registry, the run composition (`ScrapeClient`), one package per source, the result table, exit codes | typer, rich (through the engine's extras) | base |
 | Entry point | `scraper/main.py` | `scraper` console script; reports a missing `cli` extra | — | base |
-| CLI | `scraper/cli/` | Composition root: loads `SCRAPER_*` settings, `runs` journal inspection, rendering, exit codes | Pydantic Settings, Typer, rich, platformdirs | `scraper[cli]` |
-| Logging setup | `scraper/logs/` | `LogSettings`, the opt-in `setup_logging()`, and the run journal (`run_journal()`) for applications | structlog | `scraper[logs]` |
-| Engine data | `scraper/adapter.py`, `scraper/search.py`, `scraper/html.py`, `scraper/http/`, `scraper/config.py` | The `HttpAdapter` contract and source descriptions, the search flow, HTML helpers, the HTTP stack (rate limits, retries, cache, escalation), the settings models | httpx, selectolax; curl_cffi, Patchright, Nodriver | base; `scraper[stealth]`, `scraper[browser]`, `scraper[nodriver]` |
-| Core | `scraper/core/` | The `ScraperError` hierarchy, `TraceEvent` and `trace()`, the adapter deadline | — | base |
+| CLI | `scraper/cli/` | Composition root: loads `SCRAPER_*` settings, `runs` journal inspection, rendering, exit codes | Pydantic Settings, Typer, rich, platformdirs | `webscraper-template[cli]` |
+| Logging setup | `scraper/logs/` | `LogSettings`, the opt-in `setup_logging()`, and the run journal (`run_journal()`) for applications | structlog | `webscraper-template[logs]` |
+| Engine data | `scraper/adapter.py`, `scraper/search.py`, `scraper/html.py`, `scraper/http/`, `scraper/config.py` | The `HttpAdapter` contract and source descriptions, the search flow, HTML helpers, the HTTP stack (rate limits, retries, cache, escalation), the settings models | httpx, selectolax; curl_cffi, Patchright, Nodriver | base; `webscraper-template[stealth]`, `webscraper-template[browser]`, `webscraper-template[nodriver]` |
+| Core | `scraper/core/` | The `ScraperError` hierarchy, `TraceEvent` and `trace()`, the adapter deadline, the distribution name and version | — | base |
 
 `scraper/__init__.py` re-exports the supported names with `__all__` and attaches a `NullHandler` to the `scraper` logger. `scraper.logs` raises a `ModuleNotFoundError` that names the `logs` extra when structlog is missing.
 
@@ -26,6 +26,7 @@ app.main                     Typer app: run (the default command), sources; exit
 app.client                   ScrapeClient: one run over shared HTTP resources; adapter ends and traces
 app.registry                 ADAPTERS in run order and build_adapters
 app.settings                 AppSettings/AppSources over the engine's Settings; load_settings
+app.sources.base             SourceAdapter: the contract a source meets (section, describe)
 app.sources.<name>           one package per source: adapter, parse, optionally models
 ```
 
@@ -50,8 +51,8 @@ The application layer is governed by R6's first contract instead: `app` imports 
 | Importer | May import | Must not import |
 | --- | --- | --- |
 | `app` | the `scraper` public names, `scraper.http`, `scraper.html`, `scraper.cli`, `scraper.logs`, `app.*` | `scraper.core.<module>`, `scraper.config.<module>` — the engine's re-exports carry their names |
-| `scraper.main` | `scraper.cli.app`, lazily inside `main()`; stdlib | other `scraper` modules |
-| `scraper.cli` | `scraper` public names, `scraper.logs`, `scraper.cli.*` | `scraper.core`, `scraper.http`, `scraper.adapter`, `scraper.search`, `scraper.html` |
+| `scraper.main` | `scraper.cli.app`, lazily inside `main()`; `scraper.core`; stdlib | other `scraper` modules |
+| `scraper.cli` | `scraper` public names, `scraper.config`, `scraper.logs`, `scraper.cli.*` | `scraper.core`, `scraper.http`, `scraper.adapter`, `scraper.search`, `scraper.html` |
 | `scraper.logs` | `scraper` public names, `scraper.logs.*` | `scraper.core`, the engine's data layers |
 | `scraper.adapter`, `scraper.search`, `scraper.html` | the `scraper.core` package, `scraper.config`, `scraper.http`, their own modules | `scraper.cli`, `scraper.logs` |
 | `scraper.http` | `scraper.core` names, `scraper.config` | `scraper.cli`, `scraper.logs`, `scraper.adapter` |
@@ -75,7 +76,7 @@ challenge | launch | profiles | ratelimit | retry | messages | solve | identity
 
 ### R5. Inside `core` (contract, merged into R1)
 
-`core` holds three sibling modules — `errors`, `events`, `deadline` — none of which imports another, so no layering contract of its own is needed; R1's bottom layer covers them. `events` holds `TraceEvent`, `trace()`, and `trace_scope()`; a new event name is added to the enum and used through `trace()`. `deadline` holds the adapter time budget that a run sets and adapters read or pause.
+`core` holds four sibling modules — `errors`, `events`, `deadline`, `package` — none of which imports another, so no layering contract of its own is needed; R1's bottom layer covers them. `events` holds `TraceEvent`, `trace()`, and `trace_scope()`; a new event name is added to the enum and used through `trace()`. `deadline` holds the adapter time budget that a run sets and adapters read or pause. `package` holds `DISTRIBUTION`, the distribution name (keep it equal to `[project] name` in `pyproject.toml`; a test checks), `package_version()`, and `extra_requirement(extra)`, which builds every install hint (`webscraper-template[cli]`).
 
 ### R6. Third-party packages (contracts)
 
@@ -92,7 +93,7 @@ Transitive dependencies (anyio, h2, httpcore, click, and others) are never impor
 
 ### R7. Lazy optional imports
 
-curl_cffi, Patchright, and Nodriver are imported inside the function that needs them; a missing package raises `ConfigurationError` naming the extra. Type-only references go under `if TYPE_CHECKING:`. `import scraper` does not load structlog, Pydantic Settings, Typer, rich, platformdirs, curl_cffi, Patchright, or Nodriver; `tests/test_package.py` checks this in a fresh interpreter. `scraper` imports `scraper.http`, `scraper.adapter`, `scraper.search`, and `scraper.html` on first use of one of their names, because httpx loads rich and click at import time whenever they are installed.
+curl_cffi, Patchright, and Nodriver are imported inside the function that needs them; a missing package raises `ConfigurationError` naming the extra (`extra_requirement()`). Type-only references go under `if TYPE_CHECKING:`. `import scraper` does not load structlog, Pydantic Settings, Typer, rich, platformdirs, curl_cffi, Patchright, or Nodriver; `tests/test_package.py` checks this in a fresh interpreter. `scraper` imports `scraper.http`, `scraper.adapter`, `scraper.search`, and `scraper.html` on first use of one of their names, because httpx loads rich and click at import time whenever they are installed.
 
 ### R8. Style (Ruff and review)
 
@@ -108,19 +109,19 @@ Tests may import internal modules to test them; CLI tests go through `scraper.cl
 
 ## Adapter contract
 
-One source is one `HttpAdapter` subclass. The class declares `name` (the settings section and result key), `group` (a label for selection), `hosts` (the hosts it reads, used by the default `resolves()`), `profile` (`Profile.API` for honest API requests, `Profile.BROWSER` for page requests sent with a browser's headers), and `required_marker` (bytes a fetched page must contain, so a challenge shell never reaches the parser). The abstract method is `fetch(url)`; concrete adapters add the calls a run makes, each returning facts parsed by their `parse` module. An adapter's failure never raises out of a run: the run records it as its source's end (`ok`, `not_found`, `blocked`, `rate_limited`, `timeout`, `skipped`, or `failed`).
+One source is one `HttpAdapter` subclass. The class declares `name` (the settings section and result key), `group` (a label for selection), `hosts` (the hosts it reads, used by the default `resolves()`), `profile` (`Profile.API` for honest API requests, `Profile.BROWSER` for page requests sent with a browser's headers), and `required_marker` (bytes a fetched page must contain, so a challenge shell never reaches the parser). `HttpAdapter` has no abstract method: concrete adapters add the calls a source offers through `self.client`, each returning facts parsed by their `parse` module. An adapter's failure never raises out of a run: the run records it as its source's end (`ok`, `not_found`, `blocked`, `rate_limited`, `timeout`, `skipped`, or `failed`).
 
-`status()` reports whether an adapter can run — disabled, missing a credential, or missing an optional extra — and `access()` describes the configured routes to its pages: the profile, the permitted HTML transports, the browser mode, and the headed fallback.
+`status()` reports whether an adapter can run — disabled, missing a credential, or, for a browser-profile source none of whose permitted transports is installed, missing an optional extra — and `access()` describes the configured routes to its pages: the profile, the permitted HTML transports, the browser mode, and the headed fallback.
 
 An HTML source that searches and reads one page builds on `SearchPageAdapter`: it implements `search_request(term)`, `search_hits(content, url)`, and `read_page(url)`; the base class runs the search, ranks the hits by text similarity, picks the first at or above 0.85, and reads its page. A site without a server-side search turns its listing into the search results, as the quotes demo source does.
 
 ## Scrape flow
 
-1. `app.main.run` loads `AppSettings` (flags > environment > `.env` > TOML > defaults), sets up logging, and opens the run journal; the run's exit code decides the journal's outcome (0 ok, 3 nothing found, 2 usage error).
+1. `app.main.run` loads `AppSettings` (flags > environment > `.env` > TOML > defaults), sets up logging, and opens the run journal; the run's exit code decides the journal's outcome (0 ok, 3 nothing found, 2 usage error, 143 interrupted). A `ConfigurationError` raised during the run, such as an unknown source or an unopenable cache, ends it as a usage error; SIGTERM unwinds the run's context managers and ends it `interrupted` with exit code 143.
 2. `ScrapeClient` opens the response cache and the shared HTTP resources — the per-host rate limiters and the browser sessions — for its whole life, and builds every adapter of `ADAPTERS` with its settings section.
-3. Each source of `default_sources` runs in order under `adapter_deadline` (`core/deadline.py`), its time budget `adapter_timeout` seconds. A disabled or unready adapter ends `skipped`; a `SourceError` ends as its kind; anything else ends `failed` with the adapter closed in the run's `finally`, so one source's failure never ends the run.
+3. Each source of `default_sources` runs in order under `adapter_deadline` (`core/deadline.py`), its time budget `adapter_timeout` seconds; the run calls the source's `section(request)`. A disabled or unready adapter ends `skipped`; a `SourceError` ends as its kind; anything else ends `failed`. Every adapter is closed in the run's `finally` (a failing close is logged, not raised), so one source's failure never ends the run.
 4. Each request may climb the escalation ladder its settings allow — httpx, then curl_cffi impersonation, then Patchright, then Nodriver — under the host's token-bucket rate limiter, with retry on 429, 5xx, and network errors; a challenged browser page waits for the challenge to clear, can retry headed, and a refused page is cached under a short blocked TTL so it is not hammered.
-5. The result maps every source to its end, and every source that ended well to its section: its fact counts and a few sample items. `print_result` renders the table; the journal stores the result in its last event; `scraper runs` lists and filters past runs.
+5. The result maps every source to its end, and every source that ended well to its section: its fact counts and a few sample items. `print_result` renders the table, each source's `describe(section)` giving its line; the journal stores the result in its last event; `scraper runs` lists and filters past runs.
 
 Each step emits `TraceEvent` events through `trace()`; the run journal records them.
 
@@ -129,10 +130,9 @@ Each step emits `TraceEvent` events through `trace()`; the run journal records t
 The application layer owns every step; the engine stays untouched.
 
 1. A settings subclass of `SourceSettings` with the source's defaults (rate, cache TTL, credentials, its API or browser profile) in `app/settings.py`, and a field in `AppSources`.
-2. A package `app/sources/<name>/` with `adapter` (the adapter class and its calls), `parse` (pure functions from response bodies to facts), and optionally `models` (Pydantic models of its facts), layered in that order; the adapter declares `name`, `group`, `hosts`, `profile`, and `required_marker`, and builds on `SearchPageAdapter` when it searches for one page.
+2. A package `app/sources/<name>/` with `adapter` (the adapter class and its calls), `parse` (pure functions from response bodies to facts), and optionally `models` (Pydantic models of its facts), layered in that order; the adapter declares `name`, `group`, `hosts`, `profile`, and `required_marker`, and builds on `SearchPageAdapter` when it searches for one page. The adapter also subclasses `SourceAdapter` (`app/sources/base.py`) and implements `section(request)`, which makes the source's calls and returns its part of the result, and `describe(section)`, which summarizes that part on one line.
 3. An entry in `ADAPTERS` (`app/registry.py`), in run order.
 4. Recorded responses in `tests/fixtures/<name>/` (`scripts/record_fixtures.py`), tests in `tests/app/sources/<name>/`, a settings section in `.env.example`, an entry in `docs/sources.md`, and — when the source needs credentials — a `missing_credential()` override describing them.
-5. A section in `app/client.py`'s `_section_of` (or a richer change of `run`) that turns the adapter's calls into the source's section of the result.
 
 ## Public API
 
@@ -144,7 +144,7 @@ Everything listed in `scraper.__all__` is public and follows semantic versioning
 
 ## Configuration
 
-The engine never reads the environment or `.env`. Only the command layer does, in `scraper.cli.settings`; another application builds the engine's settings objects itself and passes them as arguments. `Settings` is a Pydantic `BaseSettings` with prefix `SCRAPER_` and nested delimiter `__`, built from the engine's models: `log` is `LogSettings` (`SCRAPER_LOG__*`), `runs` is `RunLogSettings`, `http` is `HttpSettings`, `cache` is `CacheSettings`, and `sources` is `PerSourceSettings`. Only `load_settings()` reads the environment and `.env`; empty values use defaults.
+The engine never reads the environment or `.env`. Only the command layer does, in `scraper.cli.settings`; another application builds the engine's settings objects itself and passes them as arguments. `Settings` is a Pydantic `BaseSettings` with prefix `SCRAPER_` and nested delimiter `__`, built from the engine's models: `log` is `LogSettings` (`SCRAPER_LOG__*`), `runs` is `RunLogSettings`, `http` is `HttpSettings`, `cache` is `CacheSettings`, and `sources` is `PerSourceSettings`. Only `load_settings()` reads the environment and `.env`; empty values use defaults. It builds any `Settings` subclass (`settings_class=`), so the application's loader is a thin wrapper over it.
 
 The application extends this in `app.settings`: `AppSources` subclasses the engine's `PerSourceSettings` with one field per source, and `AppSettings` swaps the `sources` container for it, so `SCRAPER_SOURCES__BOOKS__*` and `SCRAPER_SOURCES__QUOTES__*` load as the subclass and an override of one setting keeps the source's other defaults. `.env.example` documents every variable; `scraper.cli.settings.env_fields()` is its source of truth.
 

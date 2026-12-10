@@ -5,7 +5,7 @@ import pytest
 
 from app.sources.books import BooksAdapter, catalogue_url
 from app.sources.books.models import Book, BookDetail
-from scraper import NotFoundError, Profile, SourceError, SourceState
+from scraper import DISTRIBUTION, NotFoundError, Profile, SourceError, SourceState
 from scraper.config import DEFAULT_CONTACT
 from scraper.http import HttpResources, api_headers
 from tests.conftest import fast_scrape_config, load
@@ -67,17 +67,6 @@ async def test_book_reads_a_detail_page() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_returns_the_response() -> None:
-    adapter = make()
-
-    response = await adapter.fetch(FIRST_DETAIL)
-
-    await adapter.aclose()
-    assert response.ok
-    assert b"A Light in the Attic" in response.content
-
-
-@pytest.mark.asyncio
 async def test_a_page_without_a_book_is_not_found() -> None:
     adapter = make(httpx.MockTransport(lambda request: httpx.Response(200, content=NOT_A_BOOK)))
 
@@ -114,9 +103,9 @@ def test_the_user_agent_is_the_honest_engine_one() -> None:
     spec = adapter.client_spec(Profile.API)
 
     # The adapter overrides no User-Agent of its own; the API profile's honest one,
-    # webscraper-template/<version> (+contact), rides every request of the source.
+    # <distribution>/<version> (+contact), rides every request of the source.
     assert "user-agent" not in spec.headers
-    assert api_headers(DEFAULT_CONTACT)["user-agent"].startswith("webscraper-template/")
+    assert api_headers(DEFAULT_CONTACT)["user-agent"].startswith(f"{DISTRIBUTION}/")
 
 
 @pytest.mark.parametrize(
@@ -141,3 +130,28 @@ def test_catalogue_urls_are_numbered_from_one(page: int) -> None:
 def test_the_listing_fixture_is_recorded() -> None:
     body = str(load("demo")["GET https://books.toscrape.com/catalogue/page-1.html"]["body"])
     assert 'class="product_pod"' in body
+
+
+@pytest.mark.asyncio
+async def test_pages_are_decoded_with_their_declared_charset() -> None:
+    page = (
+        "<title>Books to Scrape</title><article class='product_pod'>"
+        "<h3><a href='x' title='Кино'></a></h3><p class='price_color'>$1.00</p></article>"
+        "<div class='product_main'><h1>Кино</h1><p class='price_color'>$1.00</p></div>"
+    )
+    adapter = make(
+        httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                content=page.encode("cp1251"),
+                headers={"content-type": "text/html; charset=windows-1251"},
+            ),
+        ),
+    )
+
+    [book] = await adapter.listing()
+    detail = await adapter.book(FIRST_DETAIL)
+
+    await adapter.aclose()
+    assert book.title == detail.title == "Кино"
+    assert detail.price.currency == "$"

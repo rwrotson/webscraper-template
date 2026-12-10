@@ -1,6 +1,10 @@
 import builtins
 import importlib
 import json
+import logging
+import os
+import signal
+import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -16,8 +20,8 @@ import scraper.cli.settings as engine_settings
 from app.client import ScrapeClient
 from app.main import app, print_result
 from app.settings import AppSettings, AppSources, load_settings
-from scraper import ScrapeConfig
-from scraper.cli.app import EXIT_NOTHING_MATCHED, EXIT_USAGE
+from scraper import ScrapeConfig, extra_requirement
+from scraper.cli.common import EXIT_NOTHING_MATCHED, EXIT_USAGE, show_browser_notices
 from scraper.cli.render import OutputFormat
 from scraper.http import HttpResources
 from scraper.logs import RunOutcome, read_runs
@@ -195,6 +199,68 @@ def test_sources_command_rejects_an_unknown_default_source(
     assert "unknown sources" in result.output
 
 
+def _only_usage_error(tmp_path: Path) -> None:
+    [record] = read_runs(tmp_path / "user-logs")
+    assert (record.outcome, record.exit_code) == (RunOutcome.USAGE_ERROR, EXIT_USAGE)
+
+
+def test_run_command_rejects_an_unknown_default_source(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("SCRAPER_DEFAULT_SOURCES", "nope")
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == EXIT_USAGE
+    assert "Error: unknown sources: nope" in result.stderr
+    assert "Traceback" not in result.stderr
+    _only_usage_error(tmp_path)
+
+
+def test_run_command_reports_an_unopenable_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    monkeypatch.setenv("SCRAPER_CACHE__PATH", str(blocker / "cache.sqlite"))
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == EXIT_USAGE
+    assert "cannot open the response cache" in result.stderr
+    _only_usage_error(tmp_path)
+
+
+def test_an_unusable_log_directory_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    monkeypatch.setenv("SCRAPER_LOG__DIR", str(blocker / "logs"))
+
+    result = runner.invoke(app, [])
+
+    assert result.exit_code == EXIT_USAGE
+    assert "cannot set up logging" in result.stderr
+
+
+def test_the_run_command_shows_browser_notices(
+    fake_client: FakeClient,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = runner.invoke(app, [])
+    try:
+        logging.getLogger("scraper.http.browser").warning("solve the challenge: %s", "https://x")
+    finally:
+        show_browser_notices(show=False)
+
+    assert result.exit_code == 0
+    assert "solve the challenge: https://x" in capsys.readouterr().err
+
+
 def test_unknown_commands_are_rejected() -> None:
     result = runner.invoke(app, ["bogus"])
 
@@ -286,7 +352,8 @@ def test_main_reports_missing_cli_extra(
         importlib.import_module("app.main")
 
     assert error.value.code == 1
-    assert "CLI dependencies are missing. Install 'scraper[cli]'" in capsys.readouterr().err
+    expected = f"CLI dependencies are missing. Install '{extra_requirement('cli')}'"
+    assert expected in capsys.readouterr().err
 
 
 def test_main_reraises_unrelated_import_errors(
@@ -307,3 +374,51 @@ def test_appsettings_are_the_applications(monkeypatch: pytest.MonkeyPatch) -> No
     assert isinstance(settings, AppSettings)
     assert isinstance(settings.sources, AppSources)
     assert settings.default_sources == ("books", "quotes")
+
+
+_SLOW_RUN = """
+import asyncio
+
+import app.main as main_module
+
+
+class SlowClient:
+    def __init__(self, config):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        print("closed", flush=True)
+
+    async def run(self, *, term, details):
+        print("ready", flush=True)
+        await asyncio.sleep(60)
+
+
+main_module.ScrapeClient = SlowClient
+main_module.main()
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM is POSIX only")
+def test_sigterm_unwinds_the_run_and_journals_it_as_interrupted(tmp_path: Path) -> None:
+    env = {**os.environ, "SCRAPER_RUNS__DIR": str(tmp_path / "journal")}
+    process = subprocess.Popen(  # noqa: S603 -- fixed interpreter and script
+        [sys.executable, "-c", _SLOW_RUN],
+        cwd=tmp_path,
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert process.stdout is not None
+    assert process.stdout.readline().strip() == "ready"
+
+    process.send_signal(signal.SIGTERM)
+    output, _ = process.communicate(timeout=20)
+
+    assert process.returncode == 143
+    assert "closed" in output
+    [record] = read_runs(tmp_path / "journal")
+    assert (record.outcome, record.exit_code) == (RunOutcome.INTERRUPTED, 143)

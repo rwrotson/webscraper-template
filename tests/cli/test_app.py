@@ -1,20 +1,15 @@
 import json
 import logging
-from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 import typer
 from typer.testing import CliRunner
 
-import scraper.cli.app as app_module
-from scraper.cli.app import (
-    EXIT_NOTHING_MATCHED,
-    EXIT_USAGE,
-    _journal,
-    app,
-    select_runs,
-)
+from scraper import package_version
+from scraper.cli.app import app, select_runs
+from scraper.cli.common import EXIT_NOTHING_MATCHED, EXIT_USAGE, show_browser_notices
+from scraper.cli.common import journal as command_journal
 from scraper.cli.settings import load_settings
 from scraper.logs import (
     RunLogSettings,
@@ -32,7 +27,7 @@ def test_version() -> None:
     result = runner.invoke(app, ["--version"])
 
     assert result.exit_code == 0
-    assert result.stdout.strip() == f"scraper {version('webscraper-template')}"
+    assert result.stdout.strip() == f"scraper {package_version()}"
 
 
 def test_no_arguments_show_help() -> None:
@@ -180,7 +175,7 @@ def test_journal_exit_codes_give_outcomes(
 ) -> None:
     settings = load_settings()
 
-    with pytest.raises(typer.Exit), _journal(settings, "scrape", ["a"]):
+    with pytest.raises(typer.Exit), command_journal(settings, "scrape", ["a"]):
         raise typer.Exit(exit_code)
 
     [run] = read_runs(journal(tmp_path))
@@ -195,7 +190,7 @@ def test_journal_exit_codes_give_outcomes(
 def test_a_command_that_finishes_normally_is_an_ok_run(tmp_path: Path) -> None:
     settings = load_settings()
 
-    with _journal(settings, "scrape"):
+    with command_journal(settings, "scrape"):
         pass
 
     [run] = read_runs(journal(tmp_path))
@@ -205,7 +200,7 @@ def test_a_command_that_finishes_normally_is_an_ok_run(tmp_path: Path) -> None:
 def test_journal_records_a_crash(tmp_path: Path) -> None:
     settings = load_settings()
 
-    with pytest.raises(RuntimeError), _journal(settings, "scrape"):
+    with pytest.raises(RuntimeError), command_journal(settings, "scrape"):
         raise RuntimeError("boom")
 
     [run] = read_runs(journal(tmp_path))
@@ -221,7 +216,7 @@ def test_journal_settings_event_hides_secrets(
     monkeypatch.setenv("SCRAPER_HTTP__PROXY", "http://user:secret@example.com:8080")
     settings = load_settings()
 
-    with pytest.raises(typer.Exit), _journal(settings, "scrape"):
+    with pytest.raises(typer.Exit), command_journal(settings, "scrape"):
         raise typer.Exit(0)
 
     [run] = read_runs(journal(tmp_path))
@@ -264,13 +259,13 @@ def test_verbose_enables_debug_logging(
 def test_browser_prompts_reach_stderr_without_verbose(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    app_module._show_browser_notices(show=True)
+    show_browser_notices(show=True)
     browser_logger = logging.getLogger("scraper.http.browser")
     try:
         browser_logger.warning("solve the challenge in the browser window: %s", "https://x")
         browser_logger.info("not shown")
     finally:
-        app_module._show_browser_notices(show=False)
+        show_browser_notices(show=False)
 
     err = capsys.readouterr().err
     assert "solve the challenge in the browser window: https://x\n" in err

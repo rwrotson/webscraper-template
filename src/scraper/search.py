@@ -82,10 +82,6 @@ class SearchPageAdapter(HttpAdapter):
         """Client used for search; sources with JSON feeds may override it."""
         return self.client
 
-    async def fetch(self, url: str) -> Response:
-        """Fetch one page of this source and return its response."""
-        return await self.read_page(url)
-
     async def find(self, term: str) -> Response:
         """Find the page the term names or describes, and read it."""
         return await self.read_page(await self._page_url(term))
