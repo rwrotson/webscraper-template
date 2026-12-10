@@ -1,68 +1,51 @@
-# Based on:
-# https://github.com/astral-sh/uv-docker-example/blob/main/Dockerfile
+# The build context is the repository root (compose.yml: build.context "."), so the image
+# needs pyproject.toml, uv.lock, README.md, LICENSE and src/ — .dockerignore prunes the rest.
+# The image is linux/amd64 only: Chrome for Linux ships as an amd64 .deb, so compose.yml
+# pins the platform and Docker Desktop runs it through Rosetta on Apple Silicon.
 
-# STAGE 1: Build the application
-ARG PYTHON_VERSION=3.13.1-bookworm
+ARG PYTHON_VERSION=3.14-slim-bookworm
+
+# --- builder: the venv from the lock file, then the project itself -------------------------
 FROM python:${PYTHON_VERSION} AS builder
-
-# To optimize the build, set the following environment variables, due to:
-# https://docs.astral.sh/uv/guides/integration/docker/
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
-
-# Install uv by copying the binary from the official distroless Docker image
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
-
 WORKDIR /app
 
-# Install the project's dependencies using the lockfile and settings
-COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-install-project --no-dev
+# README.md and LICENSE are part of the wheel metadata (readme, license-files in pyproject).
+COPY pyproject.toml uv.lock README.md LICENSE ./
+# --all-extras, not --extra cli --extra logs: the template's value is the whole escalation
+# ladder in one image, so a project whose sources meet challenges escalates without a
+# rebuild. The cost is the heavy wheels (curl-cffi, Patchright, Nodriver — roughly 50 MB);
+# drop to the two extras the CLI needs to halve the layer. --no-dev keeps the test and lint
+# toolchain out.
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-install-project --no-dev --all-extras
+COPY src ./src
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --all-extras
 
-# Add the rest of the project source code and install it (Installing separately from its dependencies allows optimal layer caching)
-COPY ../src README.md LICENSE /app/
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev
-
-# STAGE 2: Run the application
-# It is important to use the image that matches the builder, as the path to the Python executable must be the same
-ARG PYTHON_VERSION=3.13.1-bookworm
+# --- runner: the venv plus Chrome for the browser transports ------------------------------
 FROM python:${PYTHON_VERSION} AS runner
 
-# Dependencies for Chrome webdriver
-RUN apt update && apt install -y libnss3 libnspr4
+# wget downloads the .deb; the rest is the library baseline of google-chrome-stable.
+# Installing the .deb afterwards lets apt resolve the rest of Chrome's dependency closure
+# from the same command, and --no-install-recommends keeps the Recommended extras
+# (libu2f-udev and friends) out — a scraping browser never touches a hardware security key.
+RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates \
+      fonts-liberation libnss3 libnspr4 libatk-bridge2.0-0 libgtk-3-0 libx11-xcb1 \
+      libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2 \
+    && wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+    && apt-get install -y --no-install-recommends ./google-chrome-stable_current_amd64.deb \
+    && rm google-chrome-stable_current_amd64.deb \
+    && rm -rf /var/lib/apt/lists/*
 
-# Install Chrome browser
-RUN wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb && \
-    apt install -y ./google-chrome-stable_current_amd64.deb && \
-    rm google-chrome-stable_current_amd64.deb && \
-    apt clean
+RUN groupadd --system app && useradd --system --create-home --gid app appuser
 
-# Create a non-root user for security
-RUN groupadd --system appgroup && useradd --system --create-home --gid appgroup appuser
+COPY --from=builder --chown=appuser:app /app /app
 
-# Copy the application from the builder
-COPY --from=builder --chown=appuser:appgroup /app /app
-
-# Place executables in the environment at the front of the path
-ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    DISPLAY=:99
-
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+USER appuser
 WORKDIR /app
 
-# Switch to the non-root user
-USER appuser
-
-# Mount the logs directory as a volume
-VOLUME /app/logs
-VOLUME /app/media
-
-# Define healthcheck to ensure the application is running
-HEALTHCHECK --interval=30s --timeout=3s \
-  CMD curl -f http://localhost:8000/health || exit 1
-
-# Run the application by default
-CMD ["python", "-m", "app.example"]
-# CMD ["sh", "-c", "while true; do sleep 30; done"]  # for testing purposes
+# The CLI is the entry point, so `docker compose run webscraper <args>` reaches the app:
+# a bare run executes the demo scrape (the CLI's default command), and any subcommand or
+# flag (sources, run --verbose) is appended after it.
+ENTRYPOINT ["python", "-m", "app"]

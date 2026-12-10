@@ -1,26 +1,26 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
-*.py[cod]
+*.py[codz]
 *$py.class
 
 # C extensions
 *.so
 
-# Distribution / packaging
+# Distribution / packaging (anchored so subpackages with these names stay tracked)
 .Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
+/build/
+/develop-eggs/
+/dist/
+/downloads/
+/eggs/
+/.eggs/
+/lib/
+/lib64/
+/parts/
+/sdist/
+/var/
+/wheels/
+/share/python-wheels/
 *.egg-info/
 .installed.cfg
 *.egg
@@ -28,7 +28,7 @@ MANIFEST
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
-#  before PyInstaller builds the exe, so as to inject date/other infos into it.
+#  before PyInstaller builds the exe file, so as to inject date/other infos into it.
 *.manifest
 *.spec
 
@@ -46,7 +46,7 @@ htmlcov/
 nosetests.xml
 coverage.xml
 *.cover
-*.py,cover
+*.py.cover
 .hypothesis/
 .pytest_cache/
 cover/
@@ -71,6 +71,10 @@ instance/
 # Sphinx documentation
 docs/_build/
 
+# Local planning archives
+/docs/plans/*
+!/docs/plans/.gitkeep
+
 # PyBuilder
 .pybuilder/
 target/
@@ -89,35 +93,39 @@ ipython_config.py
 
 # pipenv
 #   According to pypa/pipenv#598, it is recommended to include Pipfile.lock in version control.
-#   However, in case of collaboration, if having platform-specific dependencies or dependencies
-#   having no cross-platform support, pipenv may install dependencies that don't work, or not
-#   install all needed dependencies.
+#   However, in case of collaboration, or if you have platform-specific dependencies or
+#   dependencies that may not have cross-platform support, pipenv may install dependencies
+#   that may not work on all platforms, you should consider using the following:
 #Pipfile.lock
 
 # UV
 #   Similar to Pipfile.lock, it is generally recommended to include uv.lock in version control.
-#   This is especially recommended for binary packages to ensure reproducibility, and is more
-#   commonly ignored for libraries.
+#   This is especially recommended for binary packages to ensure reproducible installs,
+#   and is more commonly ignored for libraries.
 #uv.lock
 
 # poetry
 #   Similar to Pipfile.lock, it is generally recommended to include poetry.lock in version control.
-#   This is especially recommended for binary packages to ensure reproducibility, and is more
-#   commonly ignored for libraries.
 #   https://python-poetry.org/docs/basic-usage/#commit-your-poetrylock-file-to-version-control
 #poetry.lock
+#poetry.toml
 
 # pdm
 #   Similar to Pipfile.lock, it is generally recommended to include pdm.lock in version control.
+#   pdm recommends including project-wide configuration in pdm.toml, but excluding .pdm-python.
+#   https://pdm-project.org/en/latest/usage/project/#working-with-version-control
 #pdm.lock
-#   pdm stores project-wide configurations in .pdm.toml, but it is recommended to not include it
-#   in version control.
-#   https://pdm.fming.dev/latest/usage/project/#working-with-version-control
-.pdm.toml
+#pdm.toml
 .pdm-python
 .pdm-build/
 
-# PEP 582; used by e.g. github.com/David-OConnor/pyflow and github.com/pdm-project/pdm
+# pixi
+#   Similar to Pipfile.lock, it is generally recommended to include pixi.lock in version control.
+#   Pixi creates a virtual environment in the .pixi directory, just like venv module creates one
+#   in the .venv directory, so this directory is not included in version control.
+.pixi
+
+# PEP 582; used by e.g. github.com/David-OConnor/pyflow and github.com/pdm-project/pyflow
 __pypackages__/
 
 # Celery stuff
@@ -129,6 +137,7 @@ celerybeat.pid
 
 # Environments
 .env
+.envrc
 .venv
 env/
 venv/
@@ -161,22 +170,63 @@ dmypy.json
 cython_debug/
 
 # PyCharm
-#  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
-#  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
-#  and can be added to the global gitignore or merged into this file.  For a more nuclear
+#  JetBrains specific template is maintained in a separate JetBrains.gitignore that
+#  can be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
+#  and can be added to the global gitignore or merged into this file. For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 .idea/
+
+# Abstra
+# Abstra is an AI-powered process automation platform.
+# Ignore directories containing user credentials, local state, and settings.
+# Learn more at https://abstra.io/docs
+.abstra/
+
+# Visual Studio Code
+#  Visual Studio Code specific template is maintained in a separate VisualStudioCode.gitignore
+#  that can be found at https://github.com/github/gitignore/blob/main/Global/VisualStudioCode.gitignore
+#  and can be added to the global gitignore or merged into this file. However, if you prefer,
+#  you can uncomment the following to ignore the entire vscode folder
+.vscode/
+
+# Ruff stuff:
+.ruff_cache/
+
+# import-linter
+.import_linter_cache/
 
 # PyPI configuration file
 .pypirc
 
-### Envs
-.envs/*
-!/.envs/example
+# Cursor
+#  Cursor is an AI-powered code editor. `.cursorignore` specifies files/directories
+#  to exclude from AI features like autocomplete and code analysis. Recommended for sensitive data
+#  refer to https://docs.cursor.com/context/ignore-files
+.cursorignore
+.cursorindexingignore
 
-# Other
-.DS_Store
-logs/*
+# Marimo
+marimo/_static/
+marimo/_lsp/
+__marimo__/
+
+# Project logs (anchored so a logs subpackage stays tracked)
+/logs/*
 !/logs/.gitkeep
-media/*
+
+# Screenshots of browser challenges (anchored so a media subpackage stays tracked)
+/media/*
+!/media/screenshots/
 !/media/screenshots/.gitkeep
+
+# Docker volume with the response cache (stage 7)
+/data/
+
+# Misc
+.DS_Store
+
+# Generated by the dependency audit task
+requirements-audit.txt
+
+# Claude Code personal overrides
+.claude/settings.local.json

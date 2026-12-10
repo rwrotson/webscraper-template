@@ -1,0 +1,38 @@
+# The build context is the repository root. The image needs only pyproject.toml, uv.lock,
+# README.md, LICENSE and src/; everything else below is never sent to the builder.
+# uv.lock is deliberately NOT ignored: uv sync --frozen requires it.
+
+# VCS and local state
+.git
+.github
+.idea
+.claude
+.pre-commit-config.yaml
+AGENTS.md
+CLAUDE.md
+
+# Local environments and secrets
+.venv
+.env
+.envrc
+.env.example
+
+# Not part of the image
+tests
+docs
+scripts
+logs
+media
+data
+requirements-audit.txt
+*.sqlite
+
+# Caches and generated files
+**/__pycache__
+**/*.py[codz]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.import_linter_cache
+.coverage
+.DS_Store

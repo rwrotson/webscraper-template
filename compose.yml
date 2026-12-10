@@ -1,0 +1,52 @@
+# One-off runs of the template in a container: docker compose run --rm webscraper.
+# The template is a scraper, not a server: no ports, no healthcheck, no database.
+services:
+  webscraper:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    # Chrome for Linux ships only as an amd64 .deb, so the image is amd64 everywhere;
+    # on Apple Silicon Docker Desktop runs it through Rosetta.
+    platform: linux/amd64
+    # Python as PID 1 does not reap orphaned processes; init hands that to tini.
+    init: true
+    # Chrome writes its tab state to /dev/shm, which defaults to 64 MB in Docker and a
+    # single tab can outgrow it. The gigabyte covers long pages; the engine also passes
+    # --disable-dev-shm-usage (BROWSER_ARGS below) for the containers that cannot.
+    shm_size: "1gb"
+    environment:
+      # Unattended headless browser only: a visible window needs a desktop, so a headed
+      # run (browser_headless=false) belongs on a local machine, never here.
+      SCRAPER_HTTP__BROWSER_HEADLESS: "true"
+      SCRAPER_HTTP__HEADED_FALLBACK: "false"
+      # Chrome's own sandbox needs unprivileged user namespaces, which the default Docker
+      # security profile does not allow; the browser is the known one from Google's
+      # repository inside this image.
+      SCRAPER_HTTP__PATCHRIGHT_SANDBOX: "false"
+      SCRAPER_HTTP__NODRIVER_SANDBOX: "false"
+      # Patchright's default channel is its own bundled Chromium, which the image does not
+      # download; the "chrome" channel drives the installed google-chrome-stable instead,
+      # so one Chrome binary serves Patchright and Nodriver.
+      SCRAPER_HTTP__PATCHRIGHT_CHANNEL: "chrome"
+      SCRAPER_HTTP__BROWSER_ARGS: '["--disable-dev-shm-usage"]'
+      # The response cache and the run journal stay on the host between runs.
+      # SCRAPER_CACHE__ENABLED and SCRAPER_RUNS__ENABLED default to true in the engine.
+      SCRAPER_CACHE__PATH: /app/data/responses.sqlite
+      SCRAPER_LOG__DIR: /app/logs
+      SCRAPER_RUNS__DIR: /app/logs
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    develop:
+      # docker compose watch: sync the sources into the editable install in the running
+      # container, and rebuild only when the dependency set changes.
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+          ignore:
+            - __pycache__/
+        - action: rebuild
+          path: ./uv.lock
+        - action: rebuild
+          path: ./pyproject.toml

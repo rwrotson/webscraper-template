@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Called by release.yml, so every release passes the same gate first.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-groups
+      - run: uv run --no-sync poe fmt-check
+      - run: uv run --no-sync poe lint
+      - run: uv run --no-sync poe lint-imports
+      - run: uv run --no-sync poe typecheck
+
+  # The suite never opens a socket (pytest-socket) and the browser transports
+  # replay fixture pages, so both runners pass without a browser binary installed.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-groups
+      - run: uv run --no-sync poe test
+
+  # Verify direct-dependency lower bounds with current transitive dependencies.
+  lowest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      # The dev group already carries every optional dependency at the same
+      # floors as the extras (curl-cffi, patchright, nodriver, structlog, ...),
+      # so the extras exercise their own declared minimums for the offline suite.
+      - run: uv venv
+      - run: uv pip install --resolution lowest-direct --group dev -e ".[cli,stealth,browser]"
+      - run: .venv/bin/pytest -W default::DeprecationWarning
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked --all-groups
+      - run: uv build
+      - name: Smoke-test the wheel
+        run: |
+          wheel="$(ls dist/*.whl)"
+          # grep -q would exit early and fail unzip with SIGPIPE under pipefail.
+          unzip -l "$wheel" | grep 'scraper/py.typed'
+          unzip -l "$wheel" | grep 'app/py.typed'
+          # A base install imports the engine from site-packages without optional
+          # dependencies; the newline is inside parentheses, so python -c accepts it.
+          uv run --isolated --no-project --with "$wheel" python -c \
+            "import sys, scraper; assert 'site-packages' in scraper.__file__; assert not any(
+              m in sys.modules for m in ('curl_cffi', 'nodriver', 'patchright', 'platformdirs',
+                                         'pydantic_settings', 'rich', 'structlog', 'typer'))"
+          # The application module names the missing 'cli' extra when typer is absent.
+          status=0
+          output="$(uv run --isolated --no-project --with "$wheel" python -c 'from app.main import main' 2>&1)" || status=$?
+          echo "$output"
+          [ "$status" -eq 1 ]
+          grep -qF "scraper[cli]" <<< "$output"
+          # Both console scripts exist in a base install and name the missing extra.
+          for script in scrape scraper; do
+            status=0
+            output="$(uv run --isolated --no-project --with "$wheel" "$script" 2>&1)" || status=$?
+            echo "$output"
+            [ "$status" -eq 1 ]
+            grep -qF "scraper[cli]" <<< "$output"
+          done
+          # With the cli extra both console scripts work.
+          uv run --isolated --no-project --with "webscraper-template[cli] @ file://$PWD/$wheel" scrape --help
+          uv run --isolated --no-project --with "webscraper-template[cli] @ file://$PWD/$wheel" scraper --version
+      - run: uv run --no-sync poe audit
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          skip-dirs: .venv
+          exit-code: "1"
+          severity: CRITICAL,HIGH

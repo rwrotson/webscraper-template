@@ -1,34 +1,376 @@
+# PROJECT ----------------------------------------------------------------------
 [project]
-name = "parser-template"
+name = "webscraper-template"
 version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
-requires-python = ">=3.13"
-dependencies = [
-    "beautifulsoup4>=4.12.3",
-    "fake-useragent>=2.0.3",
-    "httpx>=0.28.1",
-    "lxml>=5.3.0",
-    "selenium>=4.28.0",
-    "setuptools>=75.8.0",  # for undetected-chromedriver
-    "undetected-chromedriver>=3.5.5",
-    "webdriver-manager>=4.0.2",
+description = "Reusable web scraping template: an async engine with transport escalation, challenge solving, caching and rate limiting"
+authors = [
+    { name = "Igor Lashkov", email = "igorlashkov23@gmail.com" },
 ]
-
-[tool.uv]
-dev-dependencies = [
-    "ruff>=0.9.4",
+maintainers = []
+keywords = [
+    "scraping",
+    "crawler",
+    "template",
+    "httpx",
+    "playwright",
+    "curl-cffi",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Environment :: Console",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "httpx[http2]>=0.28.1",
+    "pydantic>=2.12.0",
+    "selectolax>=1.0.2",
 ]
 
 [project.scripts]
-example = "app.example:main"
+scraper = "scraper.main:main"
+scrape = "app.main:main"
 
+[project.optional-dependencies]
+logs = [
+    "structlog>=26.1.0",
+]
+cli = [
+    "webscraper-template[logs]",
+    "platformdirs>=4.12.4",
+    "pydantic-settings>=2.15.0",
+    "rich>=15.0.0",
+    "typer>=0.27.3",
+]
+stealth = [
+    "curl-cffi>=0.17.0",
+]
+browser = [
+    "patchright>=1.64.4",
+]
+patchright = [
+    "patchright>=1.64.4",
+]
+nodriver = [
+    "nodriver>=0.50.99",
+]
+
+[dependency-groups]
+dev = [
+    "commitizen>=4.19.2",
+    "curl-cffi>=0.17.0",
+    "import-linter>=2.15",
+    "mypy>=2.4.0",
+    "nodriver>=0.50.99",
+    "patchright>=1.64.4",
+    "platformdirs>=4.12.4",
+    "poethepoet>=0.48.0",
+    "pre-commit>=4.6.2",
+    "pydantic-settings>=2.15.0",
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pytest-randomly>=5.0.0",
+    "pytest-socket>=0.8.1",
+    "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.8.0",
+    "rich>=15.0.0",
+    "ruff>=0.16.10",
+    "structlog>=26.1.0",
+    "typer>=0.27.3",
+]
+
+
+# BUILD BACKEND ----------------------------------------------------------------
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = [
-    "src/base",
-    "src/app",
+packages = ["src/scraper", "src/app"]
+
+[tool.uv]
+# Security floors for transitive dependencies.
+constraint-dependencies = [
+    "certifi>=2026.10.18",
+    "filelock>=4.2.1",
+    "urllib3>=2.8.0",
+    "virtualenv>=21.14.9",
 ]
+
+
+# PYTEST -----------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Sockets are disabled so tests never reach the network; xdist workers talk over Unix sockets.
+addopts = "-ra --tb=short --strict-markers --strict-config -n auto --disable-socket --allow-unix-socket"
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+xfail_strict = true
+filterwarnings = ["error"]
+timeout = 30
+
+[tool.coverage.run]
+source = ["scraper", "app"]
+omit = ["*/__init__.py"]
+branch = true
+parallel = true
+concurrency = ["multiprocessing"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+fail_under = 95
+
+
+# MYPY -------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.14"
+mypy_path = "src"
+explicit_package_bases = true
+# docs/ is markdown only, so it stays out: mypy fails a listed directory that
+# holds no Python files.
+files = ["src", "tests", "scripts"]
+exclude_gitignore = true
+strict = true
+disallow_any_unimported = true
+warn_unused_ignores = true
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+
+# RUFF -------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "ASYNC",
+    "ANN",
+    "S",
+    "RUF",
+    "TID",
+    "C4",
+    "SIM",
+    "PT",
+    "RET",
+    "ARG",
+    "PERF",
+    "FURB",
+    "PL",
+    "DTZ",
+    "T20",
+    "ERA",
+    "BLE",
+    "N",
+    "PIE",
+    "D101",
+    "D102",
+    "D103",
+    "PGH003",
+    "PGH004",
+    "T100",
+    "C901",
+    "FBT003",
+    "A001",
+    "A002",
+    "A004",
+    "A005",
+    "A006",
+    "G001",
+    "G002",
+    "G003",
+    "G004",
+    "G101",
+    "G201",
+    "G202",
+    "LOG001",
+    "LOG002",
+    "LOG014",
+    "LOG015",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "PLR2004",
+    "ARG",
+    "S101",
+    "S105",
+    "S106",
+    "D101",
+    "D102",
+    "D103",
+]
+# docs/ holds no Python today; kept so a generation script that prints may live there.
+"docs/**" = ["T20"]
+# Package __init__ files re-export from sibling modules.
+"src/**/__init__.py" = ["TID252"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+
+[tool.ruff.lint.isort]
+known-first-party = ["scraper", "app"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+docstring-code-format = true
+docstring-code-line-length = "dynamic"
+
+
+# COMMITIZEN -------------------------------------------------------------------
+[tool.commitizen]
+name = "cz_conventional_commits"
+tag_format = "v$version"
+version_scheme = "pep440"
+version_provider = "uv"
+update_changelog_on_bump = true
+major_version_zero = true
+
+
+# IMPORT-LINTER ----------------------------------------------------------------
+[tool.importlinter]
+root_packages = ["scraper", "app"]
+include_external_packages = true
+
+# Import rules R1-R9 are described in docs/architecture.md (stage 6). scraper.core exists
+# from stage 2 and scraper.http from stage 3; scraper.adapter enters its contract in
+# stage 4 (import-linter rejects contract modules that do not exist yet).
+# R5 collapses to sibling modules -- errors, events and deadline import none of each other --
+# so no core layering contract is needed until scraper.adapter lands in stage 4.
+
+[[tool.importlinter.contracts]]
+name = "R6: HTTP and HTML packages are used only by the engine"
+type = "forbidden"
+source_modules = ["app"]
+forbidden_modules = ["httpx", "selectolax", "curl_cffi", "patchright", "nodriver"]
+# The app layer reaches them through the scraper package.
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "R6: the core uses only Pydantic among third-party packages"
+type = "forbidden"
+source_modules = ["scraper.core"]
+forbidden_modules = [
+    "httpx",
+    "selectolax",
+    "curl_cffi",
+    "patchright",
+    "nodriver",
+    "structlog",
+    "pydantic_settings",
+    "platformdirs",
+    "typer",
+    "rich",
+]
+
+[[tool.importlinter.contracts]]
+name = "R6: the engine does not use logging setup or CLI packages"
+type = "forbidden"
+source_modules = [
+    "scraper.core",
+    "scraper.config",
+    "scraper.http",
+    "scraper.adapter",
+    "scraper.search",
+    "scraper.html",
+]
+forbidden_modules = ["structlog", "pydantic_settings", "platformdirs", "typer", "rich"]
+
+[[tool.importlinter.contracts]]
+name = "R6: logging setup does not use HTTP, settings loading or CLI packages"
+type = "forbidden"
+source_modules = ["scraper.logs"]
+# The deferred imports of the http, adapter, search and html layers by scraper, as in R1.
+ignore_imports = [
+    "scraper -> scraper.adapter",
+    "scraper -> scraper.html",
+    "scraper -> scraper.http",
+    "scraper -> scraper.search",
+]
+forbidden_modules = [
+    "httpx",
+    "selectolax",
+    "curl_cffi",
+    "patchright",
+    "nodriver",
+    "pydantic_settings",
+    "platformdirs",
+    "typer",
+    "rich",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1: package layers"
+type = "layers"
+containers = ["scraper"]
+# Merges the engine module layers of stage 4 with the layers above them: the console
+# script and the CLI sit above the logs and engine layers.
+layers = ["main", "cli", "logs", "search", "adapter | html", "http", "config | core"]
+# scraper imports the http, adapter, search and html layers only on first use of one of
+# their names (and for type checking), so the cli and logs layers can take the core and
+# config names from scraper without loading the HTTP stack.
+ignore_imports = [
+    "scraper -> scraper.adapter",
+    "scraper -> scraper.html",
+    "scraper -> scraper.http",
+    "scraper -> scraper.search",
+]
+
+[[tool.importlinter.contracts]]
+name = "R4: HTTP stack modules"
+type = "layers"
+containers = ["scraper.http"]
+layers = [
+    "client",
+    "sessions",
+    "impersonate | browser | nodriver | plain | cache",
+    "challenge | launch | profiles | ratelimit | retry | messages | solve | identity",
+]
+
+
+# POETHEPOET -------------------------------------------------------------------
+[tool.poe.tasks]
+fmt = "ruff format ."
+fmt-check = "ruff format --check ."
+lint = "ruff check ."
+lint-imports = "lint-imports"
+typecheck = "mypy"
+test = "pytest --cov"
+test-fast = "pytest"
+check = ["fmt-check", "lint", "lint-imports", "typecheck", "test"]
+quick = ["lint", "lint-imports", "typecheck"]
+
+# Live requests of tests/integration, one at a time to respect the sources' rate limits;
+# credentials come from .env when it exists.
+[tool.poe.tasks.test-live]
+cmd = "pytest tests/integration --live -n 0 -p no:randomly"
+envfile = { optional = [".env"] }
+
+[tool.poe.tasks.audit]
+shell = """
+uv export --quiet --format requirements-txt --all-groups --locked --no-emit-project --no-hashes --output-file requirements-audit.txt
+uv run --locked --with pip-audit pip-audit --requirement requirements-audit.txt --no-deps
+"""
