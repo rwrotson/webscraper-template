@@ -5,7 +5,7 @@
 
 # Versions are literal FROM lines so that Dependabot can update them.
 FROM ghcr.io/astral-sh/uv:0.12.24 AS uv
-FROM python:3.14-slim-bookworm AS base
+FROM python:3.15-slim-bookworm AS base
 
 # --- builder: the venv from the lock file, then the project itself -------------------------
 FROM base AS builder
